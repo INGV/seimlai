@@ -1,4 +1,4 @@
-"""Catalog and station watcher service for SeiMLAI GUI.
+"""Catalog and station watcher service for SeiMLAI web backend.
 
 Watches output folders for newly generated station metadata and earthquake catalogs
 (GaMMA, HypoEllipse, HypoDD) and parses them for live interactive mapping.

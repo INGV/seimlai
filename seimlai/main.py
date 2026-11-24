@@ -5,7 +5,6 @@ Seismic workflow runner.
 
 Usage:
     python main.py
-    python main.py --gui
     python main.py continue
     python main.py 03
     python main.py --from 03
@@ -146,7 +145,6 @@ def parse_args():
     epilog = """
 COMMANDS:
   (none)              Run the full workflow.
-  gui                 Launch the interactive web graphical user interface.
   continue            Continue from absolute location (steps 04-05).
   01 ... 05           Run one workflow stage by ID.
   download ... relative-relocation
@@ -193,17 +191,6 @@ EXAMPLES:
         default="user_configuration/config.yaml",
         help="Path to the YAML configuration file.",
     )
-    parser.add_argument(
-        "--gui",
-        action="store_true",
-        help="Launch the interactive graphical user interface (GUI).",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=8080,
-        help="Port for the GUI web server (default: 8080).",
-    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--from",
@@ -219,7 +206,7 @@ EXAMPLES:
         help="Run only these step IDs.",
     )
     args = parser.parse_args()
-    valid_commands = {"gui", "continue", "clean-archive", *STEP_IDS, *STEP_COMMANDS, *OPTIONAL_STEPS, *LEGACY_STEPS}
+    valid_commands = {"continue", "clean-archive", *STEP_IDS, *STEP_COMMANDS, *OPTIONAL_STEPS, *LEGACY_STEPS}
     if args.command is not None and args.command not in valid_commands:
         parser.error(f"unknown command '{args.command}'")
     return args
@@ -338,16 +325,6 @@ def _ensure_catalog_env():
 def _main():
     _ensure_catalog_env()
     args = parse_args()
-
-    if args.gui or args.command == "gui":
-        try:
-            from seimlai.gui.app import launch_gui
-        except ImportError as exc:
-            print(f"[ERROR] Could not launch GUI: {exc}")
-            print("Please make sure required packages are installed: pip install nicegui watchdog")
-            sys.exit(1)
-        launch_gui(args.config, port=args.port)
-        return
 
     try:
         ctx = build_context(args.config)

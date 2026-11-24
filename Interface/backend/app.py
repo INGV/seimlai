@@ -20,9 +20,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from seimlai.context import case_study_root
-from seimlai.gui.services.catalog_watcher import CatalogWatcher
-from seimlai.gui.services.config_service import ConfigService, _write_yaml_atomic
-from seimlai.gui.services.pipeline_service import PipelineService
+from Interface.backend.services.catalog_watcher import CatalogWatcher
+from Interface.backend.services.config_service import ConfigService, _write_yaml_atomic
+from Interface.backend.services.pipeline_service import PipelineService
 from seimlai.main import OPTIONAL_STEPS
 
 
@@ -308,7 +308,7 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
             _write_yaml_atomic(path, update.content)
             return file_response(path)
 
-    dist = frontend_dir or Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    dist = frontend_dir or Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if dist.is_dir():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
         app.mount("/cesium", StaticFiles(directory=dist / "cesium"), name="cesium")

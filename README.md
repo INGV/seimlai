@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/seimlai-logo_2.png" alt="SeiMLAI logo" width="600">
+  <img src="Interface/frontend/public/assets/seimlai-logo_2.png" alt="SeiMLAI logo" width="600">
 </p>
 
 # SeiMLAI: SEIsmic catalog for Machine Learning And Imaging
@@ -44,7 +44,6 @@ The user-editable settings are in [user_configuration/config.yaml](./user_config
 | Command | What it does |
 | --- | --- |
 | `python main.py` | Run the full workflow. |
-| `python main.py --gui` | Launch the interactive graphical user interface (GUI). |
 | `python -m seimlai.main` | Run the full workflow through the package module. |
 | `seismic-workflow` | Run the installed PyPI-style entrypoint. |
 | `python main.py --config user_configuration/config.yaml` | Run the full workflow with an explicit config file. |
@@ -58,30 +57,11 @@ The user-editable settings are in [user_configuration/config.yaml](./user_config
 | `python main.py plot-catalog` | Run optional catalog plotting. |
 | `python main.py threshold-analysis` | Run optional threshold comparison plots. |
 
-## Graphical User Interface (GUI)
-
-SeiMLAI includes an interactive graphical user interface (GUI) powered by [NiceGUI](https://nicegui.io/):
-
-```bash
-python main.py --gui
-```
-Or with a custom port and configuration file:
-```bash
-python main.py --gui --port 8080 --config user_configuration/config.yaml
-```
-
-The GUI offers:
-- **Interactive Configuration Editor**: Visual form divided into tabs for each section of `config.yaml` (Case Study, Geography with interactive mini-map preview, Dates, Stations, Deep Learning PhaseNet/EQTransformer thresholds, GaMMA, HypoEllipse, HypoDD, and CC-DD). Provides real-time validation and automatic timestamped backups upon saving.
-- **Pipeline Runner & Real-Time Progress**: Start full or selective pipeline runs (`--from`, `--only`), monitor per-stage progress bars and timers, and view a live streaming log console with auto-scroll and filtering.
-- **Live Interactive Map**: Real-time Leaflet map displaying FDSN stations (blue markers) and localized earthquake hypocenters (color-coded by depth and sized by magnitude). Automatically updates as new catalogs are generated and allows switching between GaMMA, HypoEllipse, and HypoDD catalogs.
-- **Dark & Light Mode**: Toggle dark/light theme on the fly.
-
-
 ## Independent web interface (React + FastAPI)
 
-The `feature/separate-web-gui` branch adds a separate browser frontend in
-`frontend/` and a Python HTTP/WebSocket API in `seimlai/web/`. The original
-NiceGUI interface remains available with `python main.py --gui`.
+The browser frontend lives in `Interface/frontend/` and communicates with the Python
+HTTP/WebSocket API in `Interface/backend/`. Backend services live in
+`Interface/backend/services/`.
 
 ### Easy start: two terminals
 
@@ -116,7 +96,6 @@ not to serve this interface. Errors and pipeline output appear in the backend te
 If an older launch is still running, stop its host API before starting the new
 backend (port 8000 must be free). The launcher no longer starts background
 processes or uses PID/log files.
-`run_gui.sh` and `SeiMLAI_GUI.command` still launch the original NiceGUI interface.
 
 ### Stopping and restarting
 
@@ -146,17 +125,17 @@ configuration, case studies, or downloaded data.
 | Path | Responsibility |
 | --- | --- |
 | `open-seimlai` | Starts the backend or frontend from the repository directory. |
-| `frontend/src/main.tsx` | Routes between the homepage and workspace. |
-| `frontend/src/Landing.tsx`, `Landing.css` | Homepage content and animation. |
-| `frontend/src/Workspace.tsx` | Pipeline controls, configuration, and live progress. |
-| `frontend/src/SeismicMap.tsx` | Cesium catalog viewer and geographic selection. |
-| `frontend/src/api.ts` | HTTP client and shared frontend data types. |
-| `frontend/vite.config.ts` | Frontend development server and API/WebSocket proxy. |
-| `seimlai/web/app.py` | FastAPI endpoints and optional built-frontend serving. |
-| `seimlai/gui/services/` | Shared configuration, pipeline, and catalog services. |
+| `Interface/frontend/src/main.tsx` | Routes between the homepage and workspace. |
+| `Interface/frontend/src/Landing.tsx`, `Landing.css` | Homepage content and animation. |
+| `Interface/frontend/src/Workspace.tsx` | Pipeline controls, configuration, and live progress. |
+| `Interface/frontend/src/SeismicMap.tsx` | Cesium catalog viewer and geographic selection. |
+| `Interface/frontend/src/api.ts` | HTTP client and shared frontend data types. |
+| `Interface/frontend/vite.config.ts` | Frontend development server and API/WebSocket proxy. |
+| `Interface/backend/app.py` | FastAPI endpoints and optional built-frontend serving. |
+| `Interface/backend/services/` | Shared configuration, pipeline, and catalog services. |
 
 For a built frontend served directly by FastAPI, run `npm ci` and `npm run build`
-in `frontend/`, then start the backend and open **http://127.0.0.1:8000/**.
+in `Interface/frontend/`, then start the backend and open **http://127.0.0.1:8000/**.
 Rebuild after frontend changes when using this alternative. The two-terminal
 startup above serves frontend changes immediately.
 
@@ -174,8 +153,8 @@ case study and execution state. This is not an isolated multiuser job system.
 The API defaults to loopback and has no authentication; remote deployment needs
 an authenticated HTTPS reverse proxy with WebSocket forwarding and preserved
 Host/Origin, before exposing the API beyond the machine. Keep a single worker.
-The scientific services are reused from `seimlai/gui/services/`, without loading
-NiceGUI; the scientific processing code and CLI are unchanged.
+The scientific services live in `Interface/backend/services/`; the scientific
+processing workflow remains available through the CLI.
 
 **3D depth reference:** event height is `offset_m - depth_km * 1000`, without
 vertical exaggeration. The map starts with a zero offset, treats the ellipsoid

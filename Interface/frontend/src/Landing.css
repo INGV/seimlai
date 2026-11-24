@@ -210,6 +210,10 @@
   color: #8b819d;
 }
 
+.home-technologies .home-section-heading h2 {
+  white-space: nowrap;
+}
+
 .home-section-heading p {
   margin-top: 23px;
   max-width: 520px;
@@ -721,6 +725,10 @@
 
   .home-wrap {
     width: calc(100% - 40px);
+  }
+
+  .home-technologies .home-section-heading h2 {
+    white-space: normal;
   }
 
   .home-nav {

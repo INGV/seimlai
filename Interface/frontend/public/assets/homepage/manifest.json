@@ -1,5 +1,5 @@
 {
-  "source": "assets/frames for homepage",
+  "source": "Interface/frontend/public/assets/frames for homepage",
   "sourcePattern": "{part}/ezgif-frame-{frame:03}.jpg",
   "sourceCounts": {
     "part1": 300,

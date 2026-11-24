@@ -1,4 +1,4 @@
-"""Config service for SeiMLAI GUI.
+"""Config service for SeiMLAI web backend.
 
 Handles loading, saving, updating (dot-notation), and validating
 the SeiMLAI YAML configuration.

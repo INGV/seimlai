@@ -1,4 +1,4 @@
-"""Pipeline execution service for SeiMLAI GUI.
+"""Pipeline execution service for SeiMLAI web backend.
 
 Orchestrates running seismic workflow steps in a dedicated background thread,
 captures stdout/stderr, extracts tqdm progress, and notifies listeners.
@@ -383,7 +383,7 @@ class PipelineService:
                 self._notify_log("\n[HINT] Seismic libraries are not installed in the active Python environment.")
                 self._notify_log("[HINT] Activate the designated conda environment and restart:")
                 self._notify_log("       conda activate catalog")
-                self._notify_log("       python main.py --gui\n")
+                self._notify_log("       ./open-seimlai backend\n")
         except Exception as e:
             error_msg = f"Pipeline initialization or fatal error: {e}"
             self._notify_log(f"[FATAL] {error_msg}")

@@ -6,8 +6,8 @@ layout_test
 *.tmp
 case_study/
 case_studies
-.nicegui/
-frontend/node_modules/
-frontend/dist/
-frontend/public/cesium/
-frontend/*.tsbuildinfo
+Interface/frontend/node_modules/
+Interface/frontend/dist/
+Interface/frontend/public/cesium/
+Interface/frontend/*.tsbuildinfo
+Interface/frontend/.env.local

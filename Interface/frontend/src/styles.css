@@ -1,11 +1,11 @@
 @font-face {
   font-family: Inter;
-  src: url("../../seimlai/gui/static/fonts/Inter.ttf") format("truetype");
+  src: url("/fonts/Inter.ttf") format("truetype");
   font-display: swap;
 }
 @font-face {
   font-family: JetBrains;
-  src: url("../../seimlai/gui/static/fonts/JetBrainsMono.ttf")
+  src: url("/fonts/JetBrainsMono.ttf")
     format("truetype");
   font-display: swap;
 }
@@ -349,9 +349,29 @@ em {
 }
 .app-main.map-main {
   padding: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace:has(> .map-main) {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace:has(> .map-main) > .app-header {
+  flex-shrink: 0;
+}
+.app-main.map-main > div:has(> .seismic-map) {
+  flex: 1;
+  min-height: 0;
+}
+.app-main.map-main .seismic-map {
+  height: 100%;
+  min-height: 0;
 }
 .app-footer {
-  display: flex;
+  display: none;
   justify-content: space-between;
   font-size: 10px;
   color: var(--muted);

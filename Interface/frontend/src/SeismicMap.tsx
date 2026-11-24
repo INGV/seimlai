@@ -14,6 +14,8 @@ import {
   ScreenSpaceEventType,
   Cartographic,
   EllipsoidTerrainProvider,
+  CesiumTerrainProvider,
+  IonResource,
   ArcType,
   BoundingSphere,
   HeadingPitchRange,
@@ -21,6 +23,7 @@ import {
   SceneMode,
   CameraEventAggregator,
   CameraEventType,
+  type Entity,
 } from "cesium";
 import "cesium/Build/Cesium/Widgets/widgets.css";
 import CesiumNavigation from "cesium-navigation-es6";
@@ -41,6 +44,13 @@ const defaults = [
   "#8b5cf6",
 ];
 const depthLabels = ["< 5", "5–10", "10–15", "15–25", "25–40", "≥ 40"];
+const depthBand = (depth: number) => {
+  const index = [5, 10, 15, 25, 40].findIndex((limit) => depth < limit);
+  return index < 0 ? 5 : index;
+};
+const terrainToken = (import.meta as ImportMeta & {
+  env: { VITE_CESIUM_ION_TOKEN?: string };
+}).env.VITE_CESIUM_ION_TOKEN;
 const basemaps = {
   osm: {
     label: "OpenStreetMap",
@@ -89,17 +99,27 @@ export default function SeismicMap({
     viewer = useRef<Viewer | null>(null);
   const eventPoints = useRef<PointPrimitiveCollection | null>(null),
     stationPoints = useRef<BillboardCollection | null>(null);
+  const depthLabelsEntities = useRef<Entity[]>([]);
   const surfaceMarkers = useRef<Array<{ position: Cartesian3; show: boolean }>>([]);
   const minimapHost = useRef<HTMLDivElement>(null),
     cameraArrow = useRef<SVGSVGElement>(null);
   const pitchArrow = useRef<SVGGElement>(null),
     pitchLabel = useRef<HTMLSpanElement>(null);
+  const cameraDepth = useRef<HTMLSpanElement>(null),
+    mouseCoordinates = useRef<HTMLSpanElement>(null);
   const minimap = useRef<Viewer | null>(null),
     minimapWidth = useRef(100000);
   const [underground, setUnderground] = useState(false);
   const [source, setSource] = useState("gamma"),
     [basemap, setBasemap] = useState<keyof typeof basemaps>("osm");
-  const [opacity, setOpacity] = useState(0.35);
+  const [opacity, setOpacity] = useState(1);
+  const [terrainEnabled, setTerrainEnabled] = useState(false);
+  const [terrainLoading, setTerrainLoading] = useState(false);
+  const [terrainError, setTerrainError] = useState("");
+  const [pointScale, setPointScale] = useState(1.5);
+  const [depthGrid, setDepthGrid] = useState(true);
+  const [gridStep, setGridStep] = useState(5);
+  const [gridOpacity, setGridOpacity] = useState(1);
   const [offset, setOffset] = useState(0),
     [colors, setColors] = useState(() => {
       try {
@@ -116,13 +136,16 @@ export default function SeismicMap({
       }
     });
   const [stationColor, setStationColor] = useState("#2563eb");
+  const [hoveredDepth, setHoveredDepth] = useState<number | null>(null);
+  const [legendMenu, setLegendMenu] = useState<number | null>(null);
+  const [visibleDepths, setVisibleDepths] = useState(() => depthLabels.map(() => true));
   const [catalog, setCatalog] = useState<Catalog>({ events: [], stations: [] }),
     [error, setError] = useState("");
   const [ready, setReady] = useState(false),
     [loading, setLoading] = useState(false),
     [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<Earthquake | Station | null>(null);
-  const [surfaceEvents, setSurfaceEvents] = useState(false);
+  const [surfaceEvents, setSurfaceEvents] = useState(!preview);
   const [drawing, setDrawing] = useState(false),
     [first, setFirst] = useState<Cartographic | null>(null);
   const onBoundsRef = useRef(onBounds);
@@ -142,6 +165,11 @@ export default function SeismicMap({
     geo.maxlatitude <= 90 &&
     geo.minlongitude >= -180 &&
     geo.maxlongitude <= 180;
+
+  useEffect(() => {
+    setLegendMenu(null);
+    setHoveredDepth(null);
+  }, [catalog]);
 
   function zoomMinimap(factor: number) {
     if (!minimap.current || !viewer.current) return;
@@ -208,37 +236,37 @@ export default function SeismicMap({
     const navigation = preview ? null : new CesiumNavigation(v, {
       enableCompass: true,
       enableCompassOuterRing: true,
-      enableZoomControls: true,
-      enableDistanceLegend: true,
+      enableZoomControls: false,
+      enableDistanceLegend: false,
     }) as CesiumNavigation & { destroy(): void };
     const zoomInput = preview ? null : new CameraEventAggregator(v.scene.canvas);
     const zoom = (distance: number) => {
-      v.camera.moveForward(distance);
+      const scale = Math.max(1, Math.abs(v.camera.positionCartographic.height) / 20000);
+      v.camera.moveForward(distance * 1.5 * scale);
       v.scene.requestRender();
     };
     if (!preview) v.scene.screenSpaceCameraController.enableZoom = false;
     const removeZoom = zoomInput ? v.scene.preUpdate.addEventListener(() => {
+      const belowSurface = v.scene.cameraUnderground;
+      v.scene.screenSpaceCameraController.enableRotate = !belowSurface;
+      if (belowSurface && zoomInput.isMoving(CameraEventType.LEFT_DRAG)) {
+        const movement = zoomInput.getMovement(CameraEventType.LEFT_DRAG);
+        const metersPerPixel = Math.max(20000, Math.abs(v.camera.positionCartographic.height)) * 0.002;
+        v.camera.moveRight((movement.startPosition.x - movement.endPosition.x) * metersPerPixel);
+        v.camera.moveUp((movement.endPosition.y - movement.startPosition.y) * metersPerPixel);
+        v.scene.requestRender();
+      }
       for (const type of [CameraEventType.WHEEL, CameraEventType.RIGHT_DRAG, CameraEventType.PINCH]) {
         if (!zoomInput.isMoving(type)) continue;
         const movement = zoomInput.getMovement(type);
         const positions = type === CameraEventType.PINCH ? movement.distance : movement;
         // Wheel deltas are radians × 7.5; pinch distances are quarter-pixels in Cesium.
         const metersPerUnit = type === CameraEventType.WHEEL ? 1000 / (5 * Math.PI) : type === CameraEventType.PINCH ? 40 : 10;
-        zoom((positions.endPosition.y - positions.startPosition.y) * metersPerUnit);
+        const dragSpeed = belowSurface && type === CameraEventType.RIGHT_DRAG ? 3 : 1;
+        zoom((positions.endPosition.y - positions.startPosition.y) * metersPerUnit * dragSpeed);
       }
       zoomInput.reset();
     }) : null;
-    const onZoomClick = (event: Event) => {
-      if (preview || !(event.target instanceof Element)) return;
-      const control = event.target.closest(".navigation-control, .navigation-control-last");
-      const zoomIn = control?.querySelector(".navigation-control-icon-zoom-in");
-      const zoomOut = control?.querySelector(".navigation-control-icon-zoom-out");
-      if (!zoomIn && !zoomOut) return;
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      zoom(zoomIn ? 1000 : -1000);
-    };
-    v.container.addEventListener("click", onZoomClick, true);
     const outerRing = v.container.querySelector<SVGPathElement>(".compass-outer-ring svg path");
     if (outerRing) {
       // The plugin's default ring path starts with the N; overlay only that subpath.
@@ -270,9 +298,34 @@ export default function SeismicMap({
       if (belowSurface !== wasUnderground) {
         wasUnderground = belowSurface;
         setUnderground(belowSurface);
+        setSurfaceEvents(!belowSurface);
       }
     });
     const events = new ScreenSpaceEventHandler(v.scene.canvas);
+    let mousePosition: Cartesian2 | undefined;
+    const updateReadout = () => {
+      if (cameraDepth.current) {
+        cameraDepth.current.textContent = `${(-v.camera.positionCartographic.height / 1000).toFixed(2)} km`;
+      }
+      if (!mouseCoordinates.current) return;
+      const point = mousePosition && v.camera.pickEllipsoid(mousePosition, v.scene.globe.ellipsoid);
+      const position = point && Cartographic.fromCartesian(point);
+      mouseCoordinates.current.textContent = position
+        ? `Lat ${CesiumMath.toDegrees(position.latitude).toFixed(4)}° · Lon ${CesiumMath.toDegrees(position.longitude).toFixed(4)}°`
+        : "Lat — · Lon —";
+    };
+    if (!preview) {
+      events.setInputAction((event: { endPosition: Cartesian2 }) => {
+        mousePosition = Cartesian2.clone(event.endPosition, mousePosition);
+        updateReadout();
+      }, ScreenSpaceEventType.MOUSE_MOVE);
+    }
+    const clearCoordinates = () => {
+      mousePosition = undefined;
+      updateReadout();
+    };
+    v.scene.canvas.addEventListener("mouseleave", clearCoordinates);
+    const removeReadout = preview ? null : v.scene.postRender.addEventListener(updateReadout);
     events.setInputAction((event: { position: Cartesian2 }) => {
       const hit = v.scene.pick(event.position);
       setSelected(
@@ -291,12 +344,13 @@ export default function SeismicMap({
       setReady(false);
       resize.disconnect();
       events.destroy();
+      v.scene.canvas.removeEventListener("mouseleave", clearCoordinates);
+      removeReadout?.();
       removeSurfaceVisibility();
       removeUndergroundVisibility();
       surfaceMarkers.current = [];
       removeZoom?.();
       zoomInput?.destroy();
-      v.container.removeEventListener("click", onZoomClick, true);
       navigation?.destroy();
       viewer.current = null;
       v.destroy();
@@ -436,6 +490,40 @@ export default function SeismicMap({
 
   useEffect(() => {
     const v = viewer.current;
+    if (!v || !ready || preview) return;
+    let active = true;
+    let removeError: (() => void) | undefined;
+    setTerrainError("");
+    if (!terrainEnabled || !terrainToken) {
+      v.terrainProvider = new EllipsoidTerrainProvider();
+      setTerrainLoading(false);
+      v.scene.requestRender();
+      return;
+    }
+    setTerrainLoading(true);
+    IonResource.fromAssetId(1, { accessToken: terrainToken })
+      .then((resource) => CesiumTerrainProvider.fromUrl(resource))
+      .then((provider) => {
+        if (!active || v.isDestroyed()) return;
+        removeError = provider.errorEvent.addEventListener(() =>
+          setTerrainError("Some terrain tiles could not load. Check your connection and Cesium ion access."));
+        v.terrainProvider = provider;
+        v.scene.requestRender();
+      })
+      .catch(() => {
+        if (active) setTerrainError("3D terrain could not load. Check your connection and Cesium ion access; switch off and on to retry.");
+      })
+      .finally(() => {
+        if (active) setTerrainLoading(false);
+      });
+    return () => {
+      active = false;
+      removeError?.();
+    };
+  }, [ready, preview, terrainEnabled]);
+
+  useEffect(() => {
+    const v = viewer.current;
     if (!v || !ready) return;
     v.scene.globe.depthTestAgainstTerrain = !surfaceEvents;
     v.scene.globe.translucency.enabled = !preview;
@@ -484,6 +572,91 @@ export default function SeismicMap({
 
   useEffect(() => {
     const v = viewer.current;
+    if (!v || !ready || preview || !validBounds || !depthGrid || surfaceEvents) return;
+    const entities: Entity[] = [];
+    const deepest = catalog.events.reduce((depth, event) =>
+      event.depth_km !== null && Number.isFinite(event.depth_km) &&
+        event.latitude >= geo.minlatitude && event.latitude <= geo.maxlatitude &&
+        event.longitude >= geo.minlongitude && event.longitude <= geo.maxlongitude
+        ? Math.max(depth, event.depth_km) : depth, 0);
+    const bottom = (Math.floor(deepest / gridStep) + 1) * gridStep;
+    const corners = [
+      [geo.minlongitude, geo.minlatitude],
+      [geo.maxlongitude, geo.minlatitude],
+      [geo.maxlongitude, geo.maxlatitude],
+      [geo.minlongitude, geo.maxlatitude],
+    ];
+    const color = Color.fromCssColorString("#94b8d1").withAlpha(gridOpacity);
+    function line(from: number[], to: number[], depth: number, width = 1) {
+      const positions = Array.from({ length: 65 }, (_, i) =>
+        Cartesian3.fromDegrees(
+          from[0] + (to[0] - from[0]) * i / 64,
+          from[1] + (to[1] - from[1]) * i / 64,
+          offset - depth * 1000,
+        ));
+      entities.push(v!.entities.add({
+        polyline: { positions, width, material: color, arcType: ArcType.NONE },
+      }));
+    }
+    for (let depth = 0; depth <= bottom; depth += gridStep) {
+      line(corners[1], corners[2], depth, depth === 0 || depth === bottom ? 2 : 1);
+      line(corners[2], corners[3], depth, depth === 0 || depth === bottom ? 2 : 1);
+      [corners[1], corners[3]].forEach(([longitude, latitude], i) => {
+        const label = v.entities.add({
+          show: v.scene.cameraUnderground && gridOpacity > 0,
+          position: Cartesian3.fromDegrees(longitude, latitude, offset - depth * 1000),
+          label: {
+            text: `${depth} km`,
+            font: "13px sans-serif",
+            fillColor: Color.WHITE,
+            showBackground: true,
+            backgroundColor: Color.fromCssColorString("#102336").withAlpha(0.85),
+            pixelOffset: new Cartesian2(i === 0 ? 28 : -28, 0),
+          },
+        });
+        entities.push(label);
+        depthLabelsEntities.current.push(label);
+      });
+    }
+    line(corners[0], corners[1], bottom, 2);
+    line(corners[3], corners[0], bottom, 2);
+    corners.slice(1).forEach(([longitude, latitude]) => {
+      entities.push(v.entities.add({
+        polyline: {
+          positions: [0, bottom].map((depth) =>
+            Cartesian3.fromDegrees(longitude, latitude, offset - depth * 1000)),
+          width: 2,
+          material: color,
+          arcType: ArcType.NONE,
+        },
+      }));
+    });
+    for (let i = 1; i < 5; i++) {
+      const longitude = geo.minlongitude + (geo.maxlongitude - geo.minlongitude) * i / 5;
+      const latitude = geo.minlatitude + (geo.maxlatitude - geo.minlatitude) * i / 5;
+      line([longitude, geo.minlatitude], [longitude, geo.maxlatitude], bottom);
+      line([geo.minlongitude, latitude], [geo.maxlongitude, latitude], bottom);
+    }
+    v.scene.requestRender();
+    return () => {
+      depthLabelsEntities.current = [];
+      if (v.isDestroyed()) return;
+      entities.forEach((entity) => v.entities.remove(entity));
+      v.scene.requestRender();
+    };
+  }, [ready, preview, geoKey, validBounds, catalog, offset, depthGrid, gridStep, gridOpacity, surfaceEvents]);
+
+  useEffect(() => {
+    const v = viewer.current;
+    if (!v || !ready) return;
+    depthLabelsEntities.current.forEach((label) => {
+      label.show = underground && gridOpacity > 0;
+    });
+    v.scene.requestRender();
+  }, [ready, underground, gridOpacity]);
+
+  useEffect(() => {
+    const v = viewer.current;
     if (!v || !ready) return;
     const points = eventPoints.current!,
       stations = stationPoints.current!;
@@ -499,6 +672,7 @@ export default function SeismicMap({
       )
         return;
       const index = [5, 10, 15, 25, 40].findIndex((b) => eq.depth_km! < b);
+      if (!visibleDepths[index < 0 ? 5 : index]) return;
       const height = surfaceEvents ? 0 : offset - eq.depth_km * 1000;
       const point = points.add({
         position: Cartesian3.fromDegrees(
@@ -507,12 +681,6 @@ export default function SeismicMap({
           height,
         ),
         color: Color.fromCssColorString(colors[index < 0 ? 5 : index]),
-        pixelSize:
-          eq.magnitude === null
-            ? 7
-            : Math.max(5, Math.min(24, eq.magnitude * 4)),
-        outlineColor: Color.fromCssColorString("#172333"),
-        outlineWidth: 1,
         // Surface symbols must not be clipped; preRender handles opaque-globe occlusion.
         disableDepthTestDistance: height >= 0 ? Number.POSITIVE_INFINITY : 0,
         id: { kind: "earthquake", data: eq },
@@ -541,7 +709,28 @@ export default function SeismicMap({
     });
     localStorage.setItem("seimlai-depth-colors", JSON.stringify(colors));
     v.scene.requestRender();
-  }, [ready, catalog, colors, stationColor, offset, surfaceEvents]);
+  }, [ready, catalog, colors, stationColor, offset, surfaceEvents, visibleDepths]);
+
+  useEffect(() => {
+    const v = viewer.current,
+      points = eventPoints.current;
+    if (!v || !ready || !points) return;
+    for (let i = 0; i < points.length; i++) {
+      const point = points.get(i);
+      const event = point.id.data as Earthquake;
+      const magnitude = event.magnitude;
+      const band = depthBand(event.depth_km!);
+      const highlighted = hoveredDepth === band;
+      const color = Color.fromCssColorString(colors[band]);
+      point.color = color.withAlpha(hoveredDepth === null || highlighted ? 1 : 0.25);
+      point.outlineColor = highlighted ? Color.WHITE : point.color.darken(0.35, new Color());
+      point.outlineWidth = highlighted ? 2 : 0.5;
+      point.pixelSize =
+        (magnitude === null ? 4 : Math.max(3, Math.min(12, magnitude * 2))) * pointScale * (highlighted ? 1.5 : 1);
+    }
+    v.scene.requestRender();
+  }, [ready, catalog, colors, stationColor, offset, surfaceEvents, visibleDepths, pointScale, hoveredDepth]);
+
 
   useEffect(() => {
     const v = viewer.current;
@@ -677,10 +866,18 @@ export default function SeismicMap({
           )}
         </div>
         {!preview && (
-          <div className="map-overlay map-counts">
-            {loading
-              ? "Updating…"
-              : `${catalog.stations.length} stations · ${catalog.events.length} events`}
+          <div className="map-summary">
+            <div className="map-overlay map-counts">
+              {loading
+                ? "Updating…"
+                : `${catalog.stations.length} stations · ${catalog.events.length} events`}
+            </div>
+            <div className="map-overlay map-readout">
+              <span title="Camera depth relative to the ellipsoid; negative values are above the surface">
+                Depth <span ref={cameraDepth}>— km</span>
+              </span>
+              <span ref={mouseCoordinates} title="Mouse coordinates on the reference ellipsoid">Lat — · Lon —</span>
+            </div>
           </div>
         )}
       </div>
@@ -712,87 +909,275 @@ export default function SeismicMap({
               left: 16px;
               right: auto;
             }
+            .seismic-map .underground-map {
+              right: 0;
+              bottom: 0;
+              width: 210px;
+              border-radius: 12px 0 0 0;
+            }
+            .seismic-map .underground-map-body {
+              height: 150px;
+            }
+            .seismic-map .map-legend {
+              left: 50%;
+              bottom: 24px;
+              transform: translateX(-50%);
+              width: max-content;
+              justify-content: center;
+            }
+            .seismic-map.has-underground-map .map-legend {
+              max-width: calc(100% - 560px);
+            }
+            .seismic-map .legend-depth-button {
+              display: inline-flex;
+              align-items: center;
+              gap: 5px;
+              padding: 4px;
+              font-size: inherit;
+              background: transparent;
+              opacity: 1;
+            }
+            .seismic-map .legend-depth-button[aria-expanded="true"] {
+              border-color: var(--accent);
+            }
+            .seismic-map .legend-options {
+              position: absolute;
+              bottom: calc(100% + 8px);
+              left: 50%;
+              transform: translateX(-50%);
+              width: 270px;
+              max-width: calc(100vw - 40px);
+              max-height: min(440px, 55vh);
+              overflow: auto;
+              padding: 14px;
+              z-index: 3;
+            }
+            .seismic-map .legend-options-heading {
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+            }
+            .seismic-map .legend-options > button {
+              margin: 5px 4px 5px 0;
+              padding: 6px 8px;
+              font-size: 10px;
+            }
+            .seismic-map .legend-options label {
+              display: block;
+              margin: 10px 0;
+            }
+            .seismic-map .legend-options p {
+              font-size: 10px;
+              line-height: 1.6;
+              margin: 8px 0;
+            }
+
+            .seismic-map .map-summary {
+              display: flex;
+              align-items: start;
+              justify-content: flex-end;
+              gap: 5px;
+            }
+            .seismic-map .map-summary .map-readout {
+              display: grid;
+              gap: 5px;
+              padding: 10px 12px;
+              pointer-events: none;
+              font-variant-numeric: tabular-nums;
+            }
+            .seismic-map .view-controls-drawer {
+              position: absolute;
+              top: 86px;
+              right: 0;
+              bottom: 24px;
+              width: min(280px, calc(100% - 58px));
+              z-index: 2;
+            }
+            .seismic-map .view-controls-drawer:not([open]) {
+              width: 0;
+            }
+            .seismic-map .view-controls-toggle {
+              position: absolute;
+              top: 24px;
+              right: 100%;
+              padding: 16px 10px;
+              border-radius: 10px 0 0 10px;
+              writing-mode: vertical-rl;
+              white-space: nowrap;
+              cursor: pointer;
+              list-style: none;
+            }
+            .seismic-map .view-controls-toggle::-webkit-details-marker {
+              display: none;
+            }
+            .seismic-map .view-controls-drawer > .subsurface-controls {
+              position: absolute;
+              inset: 0;
+              width: 100%;
+              height: 100%;
+              max-height: none;
+              border-radius: 12px 0 0 12px;
+              scrollbar-width: none;
+            }
+            .seismic-map .view-controls-drawer > .subsurface-controls::-webkit-scrollbar {
+              display: none;
+            }
+            @media (max-width: 900px) {
+              .seismic-map .underground-map {
+                width: 170px;
+              }
+              .seismic-map .underground-map-body {
+                height: 120px;
+              }
+              .seismic-map.has-underground-map .map-legend {
+                max-width: calc(100% - 18px);
+              }
+            }
+            @media (max-width: 760px) {
+              .seismic-map .view-controls-drawer {
+                top: 100px;
+              }
+            }
           `}</style>
-          <aside className="map-overlay subsurface-controls">
-            <span className="eyebrow">SUBSURFACE VIEW</span>
-            <label className="inline-field">
-              <input
-                type="checkbox"
-                checked={surfaceEvents}
-                onChange={(e) => setSurfaceEvents(e.target.checked)}
-              />{" "}
-              Project events to surface (0 km)
-            </label>
-            <label>
-              Surface opacity <span>{Math.round(opacity * 100)}%</span>
-              <input
-                aria-label="Surface opacity"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={opacity}
-                onChange={(e) => setOpacity(Number(e.target.value))}
-              />
-            </label>
-            <details>
-              <summary>Depth reference & colors</summary>
-              <label>
-                Catalog zero → ellipsoid (m)
-                <input
-                  aria-label="Vertical datum offset in meters"
-                  type="number"
-                  value={offset}
-                  disabled={surfaceEvents}
-                  onChange={(e) => {
-                    if (Number.isFinite(e.target.valueAsNumber))
-                      setOffset(e.target.valueAsNumber);
-                  }}
-                />
-              </label>
-              <p>
-                {surfaceEvents ? (
-                  <>Events are projected to 0 km. Colors and details retain original catalog depths.</>
-                ) : (
-                  <>Display height = offset − depth × 1000. Zero assumes catalog
-                    depth is measured from the ellipsoid. Adjust for the catalog
-                    datum; no geoid correction is applied.</>
-                )}
-              </p>
-              <p>
-                Stations use reported elevation as ellipsoid height. Terrain is
-                an ellipsoid, without topographic relief.
-              </p>
-              {colors.map((c, i) => (
-                <label className="color-field" key={i}>
-                  {depthLabels[i]} km
+          <details className="view-controls-drawer">
+            <summary className="map-overlay view-controls-toggle">View controls</summary>
+            <aside className="map-overlay subsurface-controls" aria-label="View controls">
+              <span className="eyebrow">VIEW CONTROLS</span>
+              <details open>
+                <summary>General</summary>
+                <label className="inline-field">
+                  <input type="checkbox" checked={terrainEnabled} disabled={!terrainToken}
+                    onChange={(e) => setTerrainEnabled(e.target.checked)} />
+                  3D terrain · Cesium
+                </label>
+                {!terrainToken && <p className="map-hint">3D terrain requires Cesium ion access to be configured.</p>}
+                {terrainLoading && <p role="status">Loading 3D terrain…</p>}
+                {terrainError && <p role="alert">{terrainError}</p>}
+                <label className="inline-field">
                   <input
-                    type="color"
-                    aria-label={`Depth color ${depthLabels[i]} km`}
-                    value={c}
-                    onChange={(e) =>
-                      setColors((previous) =>
-                        previous.map((v, j) => (i === j ? e.target.value : v)),
-                      )
-                    }
+                    type="checkbox"
+                    checked={surfaceEvents}
+                    onChange={(e) => setSurfaceEvents(e.target.checked)}
+                  />{" "}
+                  Project events to surface (0 km)
+                </label>
+                <label>
+                  Surface opacity <span>{Math.round(opacity * 100)}%</span>
+                  <input
+                    aria-label="Surface opacity"
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={opacity}
+                    onChange={(e) => setOpacity(Number(e.target.value))}
                   />
                 </label>
-              ))}
-              <label className="color-field">
-                Stations
-                <input
-                  type="color"
-                  value={stationColor}
-                  onChange={(e) => setStationColor(e.target.value)}
-                />
-              </label>
-            </details>
-            <p className="map-hint">
-              Drag to pan · Wheel to zoom
-              <br />
-              Ctrl + drag to tilt · Click a point for details
-            </p>
-          </aside>
+                <label>
+                  Event size <span>{pointScale.toFixed(2)}×</span>
+                  <input
+                    aria-label="Event point size"
+                    type="range"
+                    min="0.5"
+                    max="3"
+                    step="0.25"
+                    value={pointScale}
+                    onChange={(e) => setPointScale(Number(e.target.value))}
+                  />
+                </label>
+              </details>
+              <details open>
+                <summary>Legend</summary>
+                {colors.map((c, i) => (
+                  <div className="color-field" key={i}>
+                    <label className="inline-field" style={{ margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Show events at depth ${depthLabels[i]} km`}
+                        checked={visibleDepths[i]}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setVisibleDepths((previous) =>
+                            previous.map((visible, j) => (i === j ? checked : visible)),
+                          );
+                        }}
+                      />
+                      {depthLabels[i]} km
+                    </label>
+                    <input
+                      type="color"
+                      aria-label={`Depth color ${depthLabels[i]} km`}
+                      value={c}
+                      onChange={(e) =>
+                        setColors((previous) =>
+                          previous.map((v, j) => (i === j ? e.target.value : v)),
+                        )
+                      }
+                    />
+                  </div>
+                ))}
+                <label className="color-field">
+                  Stations
+                  <input
+                    type="color"
+                    value={stationColor}
+                    onChange={(e) => setStationColor(e.target.value)}
+                  />
+                </label>
+              </details>
+              <details open>
+                <summary>Underground view</summary>
+                <label className="inline-field">
+                  <input type="checkbox" checked={depthGrid} disabled={surfaceEvents}
+                    onChange={(e) => setDepthGrid(e.target.checked)} />
+                  Depth reference
+                </label>
+                <label>
+                  Depth Reference opacity <span>{Math.round(gridOpacity * 100)}%</span>
+                  <input aria-label="Depth reference opacity" type="range" min="0" max="1" step="0.05"
+                    value={gridOpacity} disabled={!depthGrid || surfaceEvents}
+                    onChange={(e) => setGridOpacity(Number(e.target.value))} />
+                </label>
+                <label>
+                  Depth interval:
+                  <select aria-label="Depth reference interval" value={gridStep} disabled={!depthGrid || surfaceEvents}
+                    style={{ marginLeft: 12, padding: "4px 8px", fontSize: 10, width: 76 }}
+                    onChange={(e) => setGridStep(Number(e.target.value))}>
+                    <option value="5">5 km</option>
+                    <option value="10">10 km</option>
+                    <option value="20">20 km</option>
+                  </select>
+                </label>
+                <label>
+                  Catalog zero → ellipsoid (m)
+                  <input
+                    aria-label="Vertical datum offset in meters"
+                    type="number"
+                    value={offset}
+                    disabled={surfaceEvents}
+                    onChange={(e) => {
+                      if (Number.isFinite(e.target.valueAsNumber))
+                        setOffset(e.target.valueAsNumber);
+                    }}
+                  />
+                </label>
+                <p>
+                  {surfaceEvents ? (
+                    <>Events are projected to 0 km. Colors and details retain original catalog depths.</>
+                  ) : (
+                    <>Positive values raise the visualization of the events; negative values lowers them.
+                      The values of the events stays unchanged.{" "}
+                    </>
+                  )}
+                </p>
+              </details>
+              <p className="map-hint">
+                Drag to pan · Wheel to zoom
+                <br />
+                Ctrl + drag to tilt · Click a point for details
+              </p>
+            </aside>
+          </details>
           {!loading && !catalog.events.length && !error && (
             <div className="map-overlay empty-catalog">
               No events in this catalog yet. Run the pipeline or choose another
@@ -802,14 +1187,33 @@ export default function SeismicMap({
           <div className="map-overlay map-legend">
             <strong>Depth · km</strong>
             {colors.map((c, i) => (
-              <span key={i}>
+              <button type="button" key={i} className="legend-depth-button"
+                aria-label={`Depth ${depthLabels[i]} km options`} aria-expanded={legendMenu === i}
+                onMouseEnter={() => setHoveredDepth(i)} onMouseLeave={() => setHoveredDepth(null)}
+                onFocus={() => setHoveredDepth(i)} onBlur={() => setHoveredDepth(null)}
+                onClick={() => { setLegendMenu(legendMenu === i ? null : i) }}>
                 <i style={{ backgroundColor: c }} />
                 {depthLabels[i]}
-              </span>
+              </button>
             ))}
             <span>
               <b style={{ color: stationColor }}>▲</b> Stations
             </span>
+            {legendMenu !== null && <section className="map-overlay legend-options" aria-label="Depth band options"
+              onKeyDown={(event) => { if (event.key === "Escape") setLegendMenu(null); }}>
+              <div className="legend-options-heading"><strong>{depthLabels[legendMenu]} km</strong>
+                <button type="button" aria-label="Close depth band options" onClick={() => setLegendMenu(null)}>×</button>
+              </div>
+              <label className="color-field">Change color
+                <input type="color" aria-label="Change depth band color" value={colors[legendMenu]}
+                  onChange={(event) => {
+                    const color = event.target.value;
+                    setColors((previous) => previous.map((value, i) => i === legendMenu ? color : value));
+                  }} />
+              </label>
+              <button type="button" onClick={() => { setVisibleDepths(depthLabels.map((_, i) => i === legendMenu)); setSelected(null); }}>See only these</button>
+              <button type="button" onClick={() => setVisibleDepths(depthLabels.map(() => true))}>Show all</button>
+            </section>}
           </div>
           {selected && (
             <aside className="map-overlay point-details">

@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from seimlai.gui.services.catalog_watcher import EarthquakeItem
-from seimlai.web.app import create_app
+from Interface.backend.services.catalog_watcher import EarthquakeItem
+from Interface.backend.app import create_app
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ class WebAPITest(unittest.TestCase):
         self.path.write_bytes((ROOT / "user_configuration/config.default.yaml").read_bytes())
         os.chdir(self.root)
         # Polling is exercised separately by the existing watcher; keep API tests deterministic.
-        self.watch = patch("seimlai.web.app.CatalogWatcher.start_watching")
+        self.watch = patch("Interface.backend.app.CatalogWatcher.start_watching")
         self.watch.start()
         self.addCleanup(self.watch.stop)
         self.app = create_app(str(self.path))
@@ -126,7 +126,7 @@ class WebAPITest(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_static_frontend_deep_links_do_not_hide_missing_api_routes(self):
-        dist = self.root / "frontend/dist"
+        dist = self.root / "Interface/frontend/dist"
         (dist / "assets").mkdir(parents=True)
         (dist / "cesium").mkdir()
         (dist / "index.html").write_text("<html>SeiMLAI frontend</html>")
