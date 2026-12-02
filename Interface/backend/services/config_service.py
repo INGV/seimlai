@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 import os
+import shutil
 import tempfile
 from typing import Any, Callable
 import yaml
@@ -78,6 +79,8 @@ class ConfigService:
 
     def __init__(self, config_path: str | Path = "user_configuration/config.yaml"):
         self.config_path = Path(config_path)
+        self._workspace_config_path = self.config_path
+        self._template_dir = self.config_path.parent
         self._raw_data: dict[str, Any] = {}
         self._original_data: dict[str, Any] = {}
         self._dirty_keys: set[str] = set()
@@ -88,6 +91,10 @@ class ConfigService:
         else:
             self._raw_data = self.get_defaults()
             self._original_data = copy.deepcopy(self._raw_data)
+        local_config = case_study_root(self._raw_data["case_study"]).resolve() / "user_configuration" / "config.yaml"
+        if self.config_path.resolve() == local_config:
+            self._workspace_config_path = None
+            self._template_dir = Path(__file__).resolve().parents[3] / "user_configuration"
 
     def load(self, path: str | Path | None = None) -> dict[str, Any]:
         """Load configuration from the specified or default file path."""
@@ -191,20 +198,26 @@ class ConfigService:
 
         return errors
 
-    def save(self, target_path: str | Path | None = None, *, _source: str | None = None) -> Path:
+    def save(self, target_path: str | Path | None = None, *, _source: str | None = None, new_case: bool = False) -> Path:
         """Validate and atomically save configuration while retaining YAML comments."""
         errors = self.validate()
         if errors:
             raise ValueError(f"Cannot save invalid configuration:\n" + "\n".join(errors))
 
-        dest = Path(target_path) if target_path else self.config_path
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        current_root = case_study_root(self._original_data["case_study"]).resolve()
+        new_root = case_study_root(self._raw_data["case_study"]).resolve()
+        dest = Path(target_path) if target_path else new_root / "user_configuration" / "config.yaml"
+        snapshot = new_root / ".seimlai-config.yaml"
+        if (new_case or current_root != new_root) and _source is None and (snapshot.exists() or dest.exists()):
+            raise ValueError("This case study has saved settings; choose a new name or use Load in Case studies.")
 
-        template = dest.parent / "config.default.yaml"
+        template = self._template_dir / "config.default.yaml"
         if _source is not None:
             source = _source
         elif dest.exists():
             source = dest.read_text(encoding="utf-8")
+        elif not new_case and self.config_path.exists():
+            source = self.config_path.read_text(encoding="utf-8")
         elif template.exists():
             source = template.read_text(encoding="utf-8")
         else:
@@ -213,22 +226,33 @@ class ConfigService:
             source = template.read_text(encoding="utf-8")
         rendered = _update_yaml_values(source, self._raw_data)
 
-        current_root = case_study_root(self._original_data["case_study"]).resolve()
-        new_root = case_study_root(self._raw_data["case_study"]).resolve()
-        snapshot = new_root / ".seimlai-config.yaml"
-        if current_root != new_root and _source is None and snapshot.exists():
-            raise ValueError("This case study has saved settings; use Load in Case studies.")
-        if current_root != new_root and current_root.is_dir() and dest.exists():
-            _write_yaml_atomic(current_root / ".seimlai-config.yaml", dest.read_text(encoding="utf-8"))
-        previous_snapshot = snapshot.read_text(encoding="utf-8") if snapshot.exists() else None
-        _write_yaml_atomic(snapshot, rendered)
+        seed = self._template_dir if new_case or _source is not None else self.config_path.parent
+        for group in ("hypoellipse", "hypodd"):
+            folder = dest.parent / group
+            folder.mkdir(parents=True, exist_ok=True)
+            if (seed / group).is_dir():
+                for path in (seed / group).rglob("*"):
+                    target = folder / path.relative_to(seed / group)
+                    if path.is_file() and not target.exists() and not path.name.endswith(".bak"):
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(path, target)
+        if template.exists() and not (dest.parent / "config.default.yaml").exists():
+            shutil.copy2(template, dest.parent / "config.default.yaml")
+        destinations = dict.fromkeys([snapshot, dest])
+        if self._workspace_config_path is not None:
+            destinations[self._workspace_config_path] = None
+        previous = {path: path.read_text(encoding="utf-8") if path.exists() else None for path in destinations}
+        written = []
         try:
-            _write_yaml_atomic(dest, rendered)
+            for path in destinations:
+                _write_yaml_atomic(path, rendered)
+                written.append(path)
         except Exception:
-            if previous_snapshot is None:
-                snapshot.unlink(missing_ok=True)
-            else:
-                _write_yaml_atomic(snapshot, previous_snapshot)
+            for path in reversed(written):
+                if previous[path] is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    _write_yaml_atomic(path, previous[path])
             raise
 
         self.config_path = dest
@@ -241,7 +265,9 @@ class ConfigService:
         if self.is_dirty:
             raise ValueError("Save or discard configuration changes before switching case studies.")
         path = path.resolve()
-        snapshot = path / ".seimlai-config.yaml"
+        snapshot = path / "user_configuration" / "config.yaml"
+        if not snapshot.exists():
+            snapshot = path / ".seimlai-config.yaml"
         source = snapshot.read_text(encoding="utf-8") if snapshot.exists() else None
         data = yaml.safe_load(source) if source is not None else copy.deepcopy(self._original_data)
         if not isinstance(data, dict):

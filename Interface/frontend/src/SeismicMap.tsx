@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Viewer,
+  CallbackProperty,
   Cartesian2,
   Cartesian3,
   Color,
@@ -83,6 +84,7 @@ type Bounds = {
   minlongitude: number;
   maxlongitude: number;
 };
+const boundsFill = Color.fromCssColorString("#22d3ee").withAlpha(0.4);
 
 export default function SeismicMap({
   geography,
@@ -147,7 +149,8 @@ export default function SeismicMap({
   const [selected, setSelected] = useState<Earthquake | Station | null>(null);
   const [surfaceEvents, setSurfaceEvents] = useState(!preview);
   const [drawing, setDrawing] = useState(false),
-    [first, setFirst] = useState<Cartographic | null>(null);
+    [anchored, setAnchored] = useState(false);
+  const drawnBoundsKey = useRef<string | null>(null);
   const onBoundsRef = useRef(onBounds);
   onBoundsRef.current = onBounds;
   const geo = Object.fromEntries(
@@ -539,9 +542,16 @@ export default function SeismicMap({
     if (!v || !ready || !validBounds) return;
     const existing = v.entities.getById("bounds");
     if (existing) v.entities.remove(existing);
+    const rectangle = Rectangle.fromDegrees(
+      geo.minlongitude,
+      geo.minlatitude,
+      geo.maxlongitude,
+      geo.maxlatitude,
+    );
     v.entities.add({
       id: "bounds",
-      polyline: {
+      rectangle: preview ? { coordinates: rectangle, material: boundsFill } : undefined,
+      polyline: preview ? undefined : {
         positions: Cartesian3.fromDegreesArray([
           geo.minlongitude,
           geo.minlatitude,
@@ -559,16 +569,12 @@ export default function SeismicMap({
         arcType: ArcType.GEODESIC,
       },
     });
-    v.camera.setView({
-      destination: Rectangle.fromDegrees(
-        geo.minlongitude,
-        geo.minlatitude,
-        geo.maxlongitude,
-        geo.maxlatitude,
-      ),
-    });
+    if (geoKey !== drawnBoundsKey.current) {
+      v.camera.setView({ destination: rectangle });
+    }
+    drawnBoundsKey.current = null;
     v.scene.requestRender();
-  }, [ready, geoKey, validBounds]);
+  }, [ready, geoKey, validBounds, preview]);
 
   useEffect(() => {
     const v = viewer.current;
@@ -736,36 +742,78 @@ export default function SeismicMap({
     const v = viewer.current;
     if (!v || !drawing) return;
     const handler = new ScreenSpaceEventHandler(v.scene.canvas);
-    handler.setInputAction((event: { position: Cartesian2 }) => {
-      const point = v.camera.pickEllipsoid(
-        event.position,
-        v.scene.globe.ellipsoid,
-      );
+    let draftBounds: Rectangle | undefined;
+    const draftRectangle = v.entities.add({
+      rectangle: {
+        coordinates: new CallbackProperty(() => draftBounds, false),
+        material: boundsFill,
+      },
+    });
+    let first: Cartographic | undefined;
+    let cornerMarker: Entity | undefined;
+    const pickCorner = (position: Cartesian2) =>
+      v.camera.pickEllipsoid(position, v.scene.globe.ellipsoid);
+    const rectangleTo = (point: Cartesian3) => {
+      if (!first) return;
+      const corner = Cartographic.fromCartesian(point);
+      const west = Math.min(first.longitude, corner.longitude);
+      const south = Math.min(first.latitude, corner.latitude);
+      const east = Math.max(first.longitude, corner.longitude);
+      const north = Math.max(first.latitude, corner.latitude);
+      if (west === east || south === north) return;
+      return new Rectangle(west, south, east, north);
+    };
+    handler.setInputAction((event: { endPosition: Cartesian2 }) => {
+      if (!first) return;
+      const point = pickCorner(event.endPosition);
       if (!point) return;
-      const cartographic = Cartographic.fromCartesian(point);
+      draftBounds = rectangleTo(point);
+      v.scene.requestRender();
+    }, ScreenSpaceEventType.MOUSE_MOVE);
+    handler.setInputAction((event: { position: Cartesian2 }) => {
+      const point = pickCorner(event.position);
+      if (!point) return;
       if (!first) {
-        setFirst(cartographic);
+        first = Cartographic.fromCartesian(point);
+        const existing = v.entities.getById("bounds");
+        if (existing) existing.show = false;
+        cornerMarker = v.entities.add({
+          position: point,
+          point: {
+            color: Color.WHITE,
+            outlineColor: Color.fromCssColorString("#155e75"),
+            outlineWidth: 2,
+            pixelSize: 9,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+        });
+        setAnchored(true);
+        v.scene.requestRender();
         return;
       }
-      onBoundsRef.current?.({
-        minlatitude: CesiumMath.toDegrees(
-          Math.min(first.latitude, cartographic.latitude),
-        ),
-        maxlatitude: CesiumMath.toDegrees(
-          Math.max(first.latitude, cartographic.latitude),
-        ),
-        minlongitude: CesiumMath.toDegrees(
-          Math.min(first.longitude, cartographic.longitude),
-        ),
-        maxlongitude: CesiumMath.toDegrees(
-          Math.max(first.longitude, cartographic.longitude),
-        ),
-      });
+      const rectangle = rectangleTo(point);
+      if (!rectangle) return;
+      const bounds = {
+        minlatitude: CesiumMath.toDegrees(rectangle.south),
+        maxlatitude: CesiumMath.toDegrees(rectangle.north),
+        minlongitude: CesiumMath.toDegrees(rectangle.west),
+        maxlongitude: CesiumMath.toDegrees(rectangle.east),
+      };
+      drawnBoundsKey.current = JSON.stringify(bounds);
+      onBoundsRef.current?.(bounds);
       setDrawing(false);
-      setFirst(null);
+      setAnchored(false);
     }, ScreenSpaceEventType.LEFT_CLICK);
-    return () => handler.destroy();
-  }, [drawing, first]);
+    return () => {
+      handler.destroy();
+      if (v.isDestroyed()) return;
+      v.entities.remove(draftRectangle);
+      if (cornerMarker) v.entities.remove(cornerMarker);
+      const existing = v.entities.getById("bounds");
+      if (existing) existing.show = true;
+      v.scene.requestRender();
+    };
+  }, [drawing]);
 
   async function reload() {
     setLoading(true);
@@ -782,7 +830,7 @@ export default function SeismicMap({
       className={`seismic-map ${preview ? "map-preview" : ""} ${!preview && underground ? "has-underground-map" : ""}`}
       aria-label={preview ? "Geographic bounds preview" : "Live 3D seismic map"}
     >
-      <div ref={host} className="cesium-host" />
+      <div ref={host} className="cesium-host" style={{ cursor: drawing ? "crosshair" : undefined }} />
       {!preview && underground && (
         <aside className="map-overlay underground-map" aria-label="Camera position and viewing direction on the surface">
           <div className="underground-map-title">
@@ -852,9 +900,10 @@ export default function SeismicMap({
           {!preview && <button onClick={depthView} disabled={!ready || surfaceEvents || !catalog.events.length}>Depth view</button>}
           {preview ? (
             <button
+              disabled={!ready}
               onClick={() => {
                 setDrawing((x) => !x);
-                setFirst(null);
+                setAnchored(false);
               }}
             >
               {drawing ? "Cancel selection" : "Draw bounds"}
@@ -882,9 +931,9 @@ export default function SeismicMap({
         )}
       </div>
       {drawing && (
-        <div className="map-overlay draw-instructions">
-          {first
-            ? "Click the opposite corner."
+        <div className="map-overlay draw-instructions" role="status" style={{ pointerEvents: "none" }}>
+          {anchored
+            ? "Move to the opposite corner, then click to confirm."
             : "Click the first corner of the study area."}
         </div>
       )}

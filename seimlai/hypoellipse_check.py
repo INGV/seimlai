@@ -231,8 +231,11 @@ def _prepare_run_dir(ctx):
 
     phs_path = input_dir / PHS_NAME
     stations_path = input_dir / STATIONS_NAME
-    model_path = HYPOELLIPSE_CONFIGURATION_DIR / MODEL_NAME
-    parameters_path = HYPOELLIPSE_CONFIGURATION_DIR / PARAMETERS_NAME
+    configuration_dir = Path(ctx.config_path).parent / "hypoellipse"
+    if not configuration_dir.is_dir():
+        configuration_dir = HYPOELLIPSE_CONFIGURATION_DIR
+    model_path = configuration_dir / MODEL_NAME
+    parameters_path = configuration_dir / PARAMETERS_NAME
 
     _require_file(phs_path, "HypoEllipse phases file")
     _require_file(stations_path, "HypoEllipse stations file")

@@ -41,6 +41,7 @@ class ConfigUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: str
     data: dict[str, Any]
+    new_case: bool = False
 
 
 class RunRequest(BaseModel):
@@ -65,9 +66,10 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.config = ConfigService(config_path)
+        app.state.config.select_case(case_study_root(app.state.config.data["case_study"]))
         app.state.config_version = version()
         app.state.pipeline = PipelineService()
-        app.state.watcher = CatalogWatcher(config_path)
+        app.state.watcher = CatalogWatcher(str(app.state.config.config_path))
         app.state.mutation_lock = asyncio.Lock()
         app.state.revision = 0
         app.state.revision_lock = threading.Lock()
@@ -97,7 +99,8 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
         return await call_next(request)
 
     def version() -> str:
-        return hashlib.sha256(app.state.config.config_path.read_bytes()).hexdigest()
+        path = app.state.config.config_path.resolve()
+        return hashlib.sha256(str(path).encode("utf-8") + b"\0" + path.read_bytes()).hexdigest()
 
     def require_idle():
         if app.state.pipeline.is_running:
@@ -169,13 +172,19 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
                 geo = svc.data["geography"]
                 if not (-90 <= geo["minlatitude"] < geo["maxlatitude"] <= 90 and -180 <= geo["minlongitude"] < geo["maxlongitude"] <= 180):
                     raise ValueError("Geographic bounds must be ordered and within latitude/longitude limits.")
-                svc.save()
+                svc.save(new_case=update.new_case)
             except (ValueError, TypeError, KeyError) as exc:
                 svc.reset_to_saved()
                 raise HTTPException(422, str(exc)) from exc
             app.state.config_version = version()
+            app.state.watcher.config_path = str(svc.config_path)
             await asyncio.to_thread(app.state.watcher.refresh)
             return config_response()
+
+    @app.get("/api/config/defaults")
+    async def default_config():
+        template = app.state.config._template_dir / "config.default.yaml"
+        return ConfigService(template).data if template.exists() else ConfigService.get_defaults()
 
     @app.get("/api/state")
     async def get_state():
@@ -267,6 +276,7 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
                 app.state.config.select_case(path)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            app.state.watcher.config_path = str(app.state.config.config_path)
             await asyncio.to_thread(app.state.watcher.refresh)
             app.state.config_version = version()
             return config_response()
@@ -289,7 +299,7 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
 
     def file_response(path: Path):
         raw = path.read_bytes() if path.exists() else b""
-        return {"content": raw.decode("utf-8"), "version": hashlib.sha256(raw).hexdigest()}
+        return {"content": raw.decode("utf-8"), "version": hashlib.sha256(str(path.resolve()).encode("utf-8") + b"\0" + raw).hexdigest()}
 
     @app.get("/api/files/{group}/{name}")
     async def read_file(group: str, name: str):

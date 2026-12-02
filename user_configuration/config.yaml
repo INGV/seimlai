@@ -10,8 +10,8 @@ geography: #specify the area limits
   maxlongitude: 13.3329
 
 dates: #specify the time window
-  starttime: '2016-10-29'
-  endtime: '2016-10-29'
+  starttime: "2016-10-29"
+  endtime: "2016-10-29"
 
 stations: # specify station information
   network: "*" # put "*" to download all networks
@@ -131,7 +131,7 @@ hypodd:
     min_observations: 8 #minimum number of observations
     max_observations: 30 #maximum number of observations
   relocation: #parameters for hypoDD.inp file (see HypoDD documentation)
-    idat: 3
+    idat: 2 #assign 2 to the idat if you want to run the double difference without dt.cc
     ipha: 3
     max_dist_km: 50.0
     obscc: 3

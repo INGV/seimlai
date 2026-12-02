@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import {
   api,
   type Case,
@@ -36,6 +36,124 @@ const titles: Record<string, string> = {
   threshold_analysis: "Threshold analysis",
 };
 const pretty = (value: string) => value.replaceAll("_", " ");
+
+// Based on user_configuration/config.yaml and the pipeline's parameter handling.
+const configDescriptions: Partial<Record<string, string>> = {
+  "case_study.name": "Name of the case study folder.",
+  "case_study.personal_folder": "Path to the folder containing your waveform metadata. Leave blank to use the default location.",
+  "case_study.download_data": "Download waveform data for this case study.",
+  "geography.minlatitude": "Southern latitude of the study area, in decimal degrees.",
+  "geography.maxlatitude": "Northern latitude of the study area, in decimal degrees.",
+  "geography.minlongitude": "Western longitude of the study area, in decimal degrees.",
+  "geography.maxlongitude": "Eastern longitude of the study area, in decimal degrees.",
+  "dates.starttime": "Start of the study time window in UTC (YYYY-MM-DD).",
+  "dates.endtime": "End of the study time window in UTC (YYYY-MM-DD).",
+  "stations.network": "Seismic network code. Use * to include all networks.",
+  "stations.channel": "Comma-separated channel codes or patterns, such as BH?,HH?,EH?.",
+  "stations.stations_list": "Station selection. Use * to include all stations.",
+  "stations.fdsn_clients": "List of the FDSN data providers to query, such as IRIS and INGV.",
+  "model.neural_network": "Phase-picking neural network available in SeisBench.",
+  "model.model_type": "Pretrained model to load for the selected SeisBench network.",
+  "model.custom_model_path": "Path to a custom PyTorch model (.pth). Leave blank to use the selected pretrained model.",
+  "model.batch_size": "Number of waveform windows processed per batch during phase picking.",
+  "model.p_threshold": "Probability threshold for accepting a P-wave pick.",
+  "model.s_threshold": "Probability threshold for accepting an S-wave pick.",
+  "phase_picking.num_workers_cpu_mps": "Number of multiprocessing workers for phase picking on CPU or Apple MPS.",
+  "phase_picking.slurm_cpus_default": "Default CPU count for phase picking under Slurm.",
+  "phase_picking.bandpass_freq_min": "Lower cutoff frequency of the phase-picking band-pass filter, in Hz.",
+  "phase_picking.bandpass_freq_max": "Upper cutoff frequency of the phase-picking band-pass filter, in Hz.",
+  "gamma.dims": "UTM coordinate dimensions used by GaMMA to search for events.",
+  "gamma.use_dbscan": "Use DBSCAN to pre-cluster phase picks before GaMMA association.",
+  "gamma.use_amplitude": "Include waveform amplitudes when associating phase picks.",
+  "gamma.x_km": "Minimum and maximum UTM easting of the event search volume, in km.",
+  "gamma.y_km": "Minimum and maximum UTM northing of the event search volume, in km.",
+  "gamma.z_km": "Minimum and maximum depth of the event search volume, in km.",
+  "gamma.velocity.p": "P-wave velocity for the GaMMA association model, in km/s.",
+  "gamma.velocity.s": "S-wave velocity for the GaMMA association model, in km/s.",
+  "gamma.method": "GaMMA association model. Use BGMM or GMM. The legacy value DBSCAN is treated as BGMM.",
+  "gamma.dbscan_eps": "DBSCAN neighborhood radius for pre-clustering picks.",
+  "gamma.dbscan_min_samples": "Minimum number of points in a DBSCAN neighborhood to form a cluster.",
+  "gamma.eikonal.z": "Layer depths for the eikonal velocity model, in km.",
+  "gamma.eikonal.p": "P-wave velocity for each eikonal layer, in km/s.",
+  "gamma.eikonal.vp_vs_ratio": "Ratio used to derive S-wave velocities from P-wave velocities.",
+  "gamma.eikonal.h": "Grid spacing for the eikonal travel-time calculation, in km.",
+  "gamma.filtering.min_picks_per_eq": "Minimum total picks required to retain an associated event.",
+  "gamma.filtering.min_p_picks_per_eq": "Minimum P-wave picks required to retain an associated event.",
+  "gamma.filtering.min_s_picks_per_eq": "Minimum S-wave picks required to retain an associated event.",
+  "gamma.filtering.max_sigma11": "Maximum travel-time residual variance (sigma11) allowed for an event.",
+  "gamma.filtering.max_sigma22": "Maximum amplitude residual variance (sigma22) allowed for an event.",
+  "gamma.filtering.max_sigma12": "Maximum absolute covariance (sigma12) between travel-time and amplitude residuals.",
+  "analysis.log_filename": "Name of the picking analysis log written by gamma-analysis.",
+  "plotting.gmt_library_path": "Path to the GMT library used for plotting.",
+  "plotting.gmt_grid_path": "Path or GMT dataset name for the relief grid used in maps.",
+  "plotting.region": "Map bounds in the order west, east, south, north, in decimal degrees.",
+  "plotting.map_title": "Title displayed on the catalog map.",
+  "hypoellipse.h71_min_p": "Minimum number of P-wave picks per event when preparing HypoEllipse input.",
+  "hypoellipse.h71_min_s": "Minimum number of S-wave picks per event when preparing HypoEllipse input.",
+  "hypoellipse_check.docker_image": "Docker image used to run HypoEllipse.",
+  "hypoellipse_check.docker_start_timeout_seconds": "Maximum time to wait for Docker to start, in seconds.",
+  "dd.max_gap": "Maximum azimuthal gap allowed when filtering locations, in degrees.",
+  "dd.max_rms": "Maximum root-mean-square travel-time residual allowed when filtering locations.",
+  "dd.max_erh": "Maximum horizontal location error allowed when filtering locations.",
+  "dd.max_erz": "Maximum vertical location error allowed when filtering locations.",
+  "hypodd.docker_image": "Docker image used to run HypoDD.",
+  "hypodd.docker_start_timeout_seconds": "Maximum time to wait for Docker to start, in seconds.",
+  "hypodd.dimensions.mode": "Use auto to generate dimensions for hypoDD.inc or manual to use the dimensions set in that file.",
+  "hypodd.dimensions.maxeve0": "Maximum number of events for the HypoDD SVD solver in automatic dimensioning mode.",
+  "hypodd.dimensions.maxlay": "Maximum number of velocity model layers in automatic dimensioning mode.",
+  "hypodd.dimensions.maxcl": "Maximum number of clusters in automatic dimensioning mode.",
+  "hypodd.ph2dt.min_weight": "Minimum pick weight for use by ph2dt.",
+  "hypodd.ph2dt.max_dist_km": "Maximum distance from a station to the event pair, in km.",
+  "hypodd.ph2dt.max_sep_km": "Maximum separation between paired events, in km.",
+  "hypodd.ph2dt.max_neighbors": "Maximum number of neighboring events considered per event.",
+  "hypodd.ph2dt.min_links": "Minimum number of shared observations for a strong link between events.",
+  "hypodd.ph2dt.min_observations": "Minimum number of observations saved for an event pair.",
+  "hypodd.ph2dt.max_observations": "Maximum number of observations saved for an event pair.",
+  "hypodd.relocation.idat": "Type of differential data used for relocation. Use 1 for cross-correlation, 2 for catalog picks, or 3 for both. By inserting 2 you may avoid the usage of dt.cc files.",
+  "hypodd.relocation.ipha": "Phases used for relocation. Use 1 for P, 2 for S, or 3 for both.",
+  "hypodd.relocation.max_dist_km": "Maximum station distance used to select relocation data, in km.",
+  "hypodd.relocation.obscc": "Minimum cross-correlation observations per event pair for clustering.",
+  "hypodd.relocation.obsct": "Minimum catalog observations per event pair for clustering.",
+  "hypodd.relocation.min_pair_station_dist": "Minimum station distance for event clustering (MINDIST in hypoDD.inp).",
+  "hypodd.relocation.max_pair_station_dist": "Maximum station distance for event clustering (MAXDIST in hypoDD.inp).",
+  "hypodd.relocation.max_gap": "Maximum azimuthal gap for event clustering (MAXGAP in hypoDD.inp).",
+  "hypodd.relocation.istart": "Starting locations for relocation. Use 1 for the cluster centroid or 2 for catalog locations.",
+  "hypodd.relocation.isolve": "Relocation solver. Use 1 for SVD or 2 for LSQR.",
+  "hypodd.relocation.iaq": "HypoDD solution-control option (IAQ in hypoDD.inp).",
+  "hypodd.relocation.cluster_id": "ID of the cluster to relocate. Use 0 to process all clusters.",
+  "hypodd.relocation.iteration_sets": "One row per weighting stage in the order NITER, WTCCP, WTCCS, WRCC, WDCC, WTCTP, WTCTS, WRCT, WDCT, DAMP.",
+  "hypodd.velocity_model.top_km": "Depth of the top of each velocity layer, in km.",
+  "hypodd.velocity_model.vp_km_s": "P-wave velocity for each layer, in km/s, in the same order as the layer depths.",
+  "hypodd.velocity_model.vp_vs_ratio": "P-to-S wave velocity ratio. Enter one value for all layers or a list with one value per layer.",
+  "cc_dd.use_gpu": "Use GPU acceleration for waveform cross-correlation.",
+  "cc_dd.gpu_batch_size": "Number of waveform comparisons per GPU batch. Use auto to choose the size automatically.",
+  "cc_dd.max_dist_km_cc": "Maximum separation between events selected for cross-correlation, in km.",
+  "cc_dd.max_neighbors": "Maximum number of neighboring events considered for cross-correlation.",
+  "cc_dd.min_common_picks_per_pair": "Minimum shared station and phase picks required to compare an event pair.",
+  "cc_dd.min_readings_per_pair": "Minimum accepted cross-correlation readings required to save an event pair.",
+  "cc_dd.cc_threshold": "Minimum correlation coefficient required to keep a reading.",
+  "cc_dd.snr_threshold": "Minimum signal-to-noise ratio required to keep a reading.",
+  "cc_dd.max_abs_dt_seconds": "Maximum absolute differential travel time accepted for a reading, in seconds.",
+  "cc_dd.p_win_before": "Length of the P-wave correlation window before the pick, in seconds.",
+  "cc_dd.p_win_after": "Length of the P-wave correlation window after the pick, in seconds.",
+  "cc_dd.p_max_lag": "Maximum allowed time shift when correlating P-wave windows, in seconds.",
+  "cc_dd.s_win_before": "Length of the S-wave correlation window before the pick, in seconds.",
+  "cc_dd.s_win_after": "Length of the S-wave correlation window after the pick, in seconds.",
+  "cc_dd.s_max_lag": "Maximum allowed time shift when correlating S-wave windows, in seconds.",
+  "cc_dd.freq_min": "Lower cutoff frequency of the cross-correlation band-pass filter, in Hz.",
+  "cc_dd.freq_max": "Upper cutoff frequency of the cross-correlation band-pass filter, in Hz.",
+  "cc_dd.filter_pad_seconds": "Extra data loaded on each side of the waveform window before filtering, in seconds.",
+  "cc_dd.p_channel": "Channel code or wildcard pattern used for the P-wave component.",
+  "cc_dd.s_e_channel": "Channel code or wildcard pattern used for the east S-wave component.",
+  "cc_dd.s_n_channel": "Channel code or wildcard pattern used for the north S-wave component.",
+  "cc_dd.require_both_s_components": "Require both horizontal components for an S-wave cross-correlation reading.",
+  "cc_dd.peak_edge_margin_seconds": "Minimum distance between a correlation peak and the edge of the lag search, in seconds.",
+  "cc_dd.s_shift_tolerance_seconds": "Maximum allowed difference between the S-wave shifts measured on the two horizontal components, in seconds.",
+  "cc_dd.network": "Network code or wildcard pattern used to locate waveform files for cross-correlation.",
+  "cc_dd.worker_count": "Number of CPU workers for cross-correlation. Leave blank for automatic selection.",
+  "cc_dd.chunk_size": "Number of event-pair tasks in a CPU work chunk. Leave blank for automatic selection.",
+  "threshold_analysis.dpi": "Resolution of the threshold analysis plots, in dots per inch.",
+};
 
 function Console({ logs, full = false }: { logs: string[]; full?: boolean }) {
   const [query, setQuery] = useState("");
@@ -84,10 +202,10 @@ function Console({ logs, full = false }: { logs: string[]; full?: boolean }) {
       <pre ref={output} tabIndex={0} aria-label="Pipeline output">
         {logs.length
           ? logs
-              .filter((line) =>
-                line.toLowerCase().includes(query.toLowerCase()),
-              )
-              .join("\n")
+            .filter((line) =>
+              line.toLowerCase().includes(query.toLowerCase()),
+            )
+            .join("\n")
           : "Waiting for pipeline output…\n\nStart a workflow to follow execution here."}
       </pre>
       <div className="console-bottom">
@@ -109,6 +227,9 @@ function Field({
   onChange: (value: Value) => void;
   onValidity: (name: string, valid: boolean) => void;
 }) {
+  const inputId = useId();
+  const helpId = `${inputId}-help`;
+  const boolean = typeof value === "boolean";
   const complex = Array.isArray(value);
   const nullable = [
     "case_study.personal_folder",
@@ -123,6 +244,8 @@ function Field({
     complex ? JSON.stringify(value) : value === null ? "" : String(value),
   );
   const [invalid, setInvalid] = useState(false);
+  const [helpHovered, setHelpHovered] = useState(false);
+  const [helpFocused, setHelpFocused] = useState(false);
   useEffect(() => {
     setText(
       complex ? JSON.stringify(value) : value === null ? "" : String(value),
@@ -130,17 +253,9 @@ function Field({
   }, [value, complex]);
   useEffect(() => () => onValidity(name, true), [name, onValidity]);
   const label = pretty(name.split(".").at(-1)!);
-  if (typeof value === "boolean")
-    return (
-      <label className="field boolean-field">
-        <span>{label}</span>
-        <input
-          type="checkbox"
-          checked={value}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-      </label>
-    );
+  const description = name.startsWith("threshold_analysis.thresholds_map.")
+    ? "Threshold value plotted for this run. The key encodes the P- and S-wave thresholds in tenths (01-02 means P 0.1 and S 0.2)."
+    : configDescriptions[name];
   function edit(raw: string) {
     setText(raw);
     try {
@@ -167,17 +282,91 @@ function Field({
     }
   }
   return (
-    <label className={`field ${complex ? "wide-field" : ""}`}>
-      <span>
-        {label}
-        {complex && <small> · list</small>}
-      </span>
-      <input
-        aria-invalid={invalid}
-        value={text}
-        onChange={(e) => edit(e.target.value)}
-        placeholder={value === null ? "Not set" : undefined}
-      />
+    <div
+      className={`field ${boolean ? "boolean-field" : complex ? "wide-field" : ""}`}
+      style={{ position: "relative" }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <label
+          htmlFor={inputId}
+          style={{ textTransform: "capitalize", color: "var(--text)", fontWeight: 550 }}
+        >
+          {label}
+          {complex && <small> · list</small>}
+        </label>
+        {description && (
+          <div
+            onMouseEnter={() => setHelpHovered(true)}
+            onMouseLeave={() => setHelpHovered(false)}
+          >
+            <span
+              role="img"
+              tabIndex={0}
+              aria-label={`Help for ${label}`}
+              aria-describedby={helpId}
+              onFocus={(event) =>
+                setHelpFocused(event.currentTarget.matches(":focus-visible"))
+              }
+              onBlur={() => setHelpFocused(false)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setHelpFocused(false);
+                  setHelpHovered(false);
+                }
+              }}
+              style={{
+                display: "grid",
+                placeItems: "center",
+                width: 24,
+                height: 24,
+                border: "1px solid var(--border)",
+                borderRadius: "50%",
+                color: "var(--muted)",
+                cursor: "help",
+              }}
+            >
+              ?
+            </span>
+            <div
+              id={helpId}
+              role="tooltip"
+              hidden={!helpHovered && !helpFocused}
+              style={{
+                position: "absolute",
+                left: 0,
+                zIndex: 2,
+                width: "min(320px, 100%)",
+                padding: "10px 12px",
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+                background: "var(--surface)",
+                boxShadow: "var(--shadow)",
+                lineHeight: 1.5,
+              }}
+            >
+              {description}
+            </div>
+          </div>
+        )}
+      </div>
+      {boolean ? (
+        <input
+          id={inputId}
+          aria-describedby={description ? helpId : undefined}
+          type="checkbox"
+          checked={value}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      ) : (
+        <input
+          id={inputId}
+          aria-describedby={description ? helpId : undefined}
+          aria-invalid={invalid}
+          value={text}
+          onChange={(e) => edit(e.target.value)}
+          placeholder={value === null ? "Not set" : undefined}
+        />
+      )}
       {invalid && (
         <small className="field-error">
           {complex
@@ -185,7 +374,7 @@ function Field({
             : "Enter a valid number."}
         </small>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -303,16 +492,11 @@ function FileEditor({
     if (dirty && !confirm("Discard unsaved file edits?")) return;
     setBusy(true);
     try {
-      const current = await api<typeof file>(
-        `/files/${group}/${encodeURIComponent(upload.name)}`,
-      );
       const result = await api<typeof file>(
-        `/files/${group}/${encodeURIComponent(upload.name)}`,
+        `/files/${group}/${encodeURIComponent(name)}`,
         "PUT",
-        { content: await upload.text(), version: current.version },
+        { content: await upload.text(), version: file.version },
       );
-      setNames(await api<string[]>(`/files/${group}`));
-      setName(upload.name);
       setFile(result);
       setText(result.content);
       setSaved(true);
@@ -364,10 +548,10 @@ function FileEditor({
           Save file
         </button>
         <label className="upload-button">
-          Upload / replace
+          Replace selected file
           <input
             type="file"
-            disabled={disabled || busy}
+            disabled={disabled || busy || !name}
             onChange={(e) => {
               if (e.target.files?.[0]) void upload(e.target.files[0]);
               e.target.value = "";
@@ -395,6 +579,7 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
     [connected, setConnected] = useState(false);
   const [config, setConfig] = useState<ConfigEnvelope | null>(null),
     [draft, setDraft] = useState<Configuration | null>(null);
+  const [creatingCase, setCreatingCase] = useState(false);
   const [cases, setCases] = useState<Case[]>([]),
     [section, setSection] = useState("case_study");
   const [step, setStep] = useState("01"),
@@ -445,13 +630,14 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
     setHasInvalid(invalid.current.size > 0);
   }).current;
   const dirty =
-    !!config && JSON.stringify(config.data) !== JSON.stringify(draft);
+    creatingCase || (!!config && JSON.stringify(config.data) !== JSON.stringify(draft));
   const running = state?.running ?? false;
   const blocked = busy || running || !connected || !config;
   async function loadConfig() {
     const result = await api<ConfigEnvelope>("/config");
     setConfig(result);
     setDraft(structuredClone(result.data));
+    setCreatingCase(false);
     invalid.current.clear();
     setHasInvalid(false);
   }
@@ -772,14 +958,31 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
                   Folders in case_studies and the currently configured folder.
                 </p>
               </div>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void action(async () => setCases(await api<Case[]>("/cases")))
-                }
-              >
-                Refresh ↻
-              </button>
+              <div className="toolbar">
+                <button
+                  className="primary"
+                  disabled={blocked || dirty || hasInvalid}
+                  onClick={() =>
+                    void action(async () => {
+                      const defaults = await api<Configuration>("/config/defaults");
+                      setDraft(defaults);
+                      setCreatingCase(true);
+                      setSection("case_study");
+                      setTab("config");
+                    }, "Choose a new case study name and save to create its configuration folders.")
+                  }
+                >
+                  New case study
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void action(async () => setCases(await api<Case[]>("/cases")))
+                  }
+                >
+                  Refresh ↻
+                </button>
+              </div>
             </div>
             <div className="case-list">
               {cases.map((item) => (
@@ -831,7 +1034,9 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
                 <span className="eyebrow">STUDY PARAMETERS</span>
                 <h1>Configuration</h1>
                 <p>
-                  {dirty || hasInvalid
+                  {creatingCase
+                    ? "New case study · default configuration."
+                    : dirty || hasInvalid
                     ? "You have unsaved changes."
                     : "All settings match the saved configuration."}
                 </p>
@@ -841,6 +1046,7 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
                   disabled={busy || running}
                   onClick={() => {
                     setDraft(structuredClone(config.data));
+                    setCreatingCase(false);
                     invalid.current.clear();
                     setHasInvalid(false);
                     setNotice("Local configuration edits discarded.");
@@ -856,10 +1062,11 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
                       const result = await api<ConfigEnvelope>(
                         "/config",
                         "PUT",
-                        { data: draft, version: config.version },
+                        { data: draft, version: config.version, new_case: creatingCase },
                       );
                       setConfig(result);
                       setDraft(structuredClone(result.data));
+                      setCreatingCase(false);
                     }, "Configuration saved.")
                   }
                 >
@@ -888,15 +1095,20 @@ export default function Workspace({ onHome }: { onHome: () => void }) {
               <div className="config-content">
                 {section === "files" ? (
                   <>
+                    {(dirty || hasInvalid) && (
+                      <p className="muted">Save the configuration before editing this case study's model and runtime files.</p>
+                    )}
                     <FileEditor
+                      key={`hypoellipse-${config.version}`}
                       group="hypoellipse"
-                      disabled={blocked}
+                      disabled={blocked || dirty || hasInvalid}
                       report={report}
                       onDirty={fileDirty}
                     />
                     <FileEditor
+                      key={`hypodd-${config.version}`}
                       group="hypodd"
-                      disabled={blocked}
+                      disabled={blocked || dirty || hasInvalid}
                       report={report}
                       onDirty={fileDirty}
                     />
