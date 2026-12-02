@@ -790,6 +790,9 @@ def _build_event_pair_tasks(event_ids, catalog, pick_maps):
     return tasks
 
 def run(ctx):
+    if ctx.raw.hypodd["relocation"]["idat"] == 2:
+        print("[SKIP] dt.cc generation: hypodd.relocation.idat is 2 (catalog data only).")
+        return
     _apply_context(ctx)
     if CC_USE_GPU and device.type not in {"cuda", "mps"}:
         raise RuntimeError(

@@ -390,7 +390,7 @@ def _hypodd_dimensions(run_dir, cfg):
     return values, minimums
 
 
-def _derived_image_name(base_image, program, include_content):
+def _derived_image_name(base_image, program, include_content, dockerfile=HYPODD_DOCKERFILE):
     if "@" in base_image:
         raise ValueError("hypodd.docker_image must be a name or tag, not a digest reference.")
     slash_index = base_image.rfind("/")
@@ -404,7 +404,7 @@ def _derived_image_name(base_image, program, include_content):
     if not repository or not base_tag:
         raise ValueError("hypodd.docker_image is not a valid Docker image name.")
 
-    dockerfile_content = HYPODD_DOCKERFILE.read_bytes()
+    dockerfile_content = dockerfile.read_bytes()
     digest = sha256(
         HYPODD_SOURCE_REF.encode("utf-8")
         + b"\0"
@@ -417,7 +417,7 @@ def _derived_image_name(base_image, program, include_content):
     return f"{repository}:{base_tag}-{program.lower()}-{digest}"
 
 
-def _ensure_docker_image(image, target, program, run_dir, log_dir):
+def _ensure_docker_image(image, target, program, run_dir, log_dir, dockerfile=HYPODD_DOCKERFILE):
     result = subprocess.run(
         ["docker", "image", "inspect", image],
         stdout=subprocess.DEVNULL,
@@ -438,7 +438,7 @@ def _ensure_docker_image(image, target, program, run_dir, log_dir):
                 "--build-arg", f"HYPODD_REF={HYPODD_SOURCE_REF}",
                 "--target", target,
                 "-t", image,
-                "-f", str(HYPODD_DOCKERFILE),
+                "-f", str(dockerfile.resolve()),
                 str(Path(run_dir).resolve()),
             ],
             stdout=log_file,
@@ -588,14 +588,18 @@ def _prepare_run_dirs(ctx):
 
     phase_path = Path(ctx.paths.dd_output_file)
     station_path = Path(ctx.paths.dd_station_file)
-    dtcc_path = Path(ctx.paths.dd_dtcc_file)
 
     _require_file(phase_path, "HypoDD phase/catalog input")
     _require_file(station_path, "HypoDD station input")
-    _require_file(dtcc_path, "cross-correlation differential-time input", allow_empty=True)
-    _require_file(PH2DT_TEMPLATE, "local ph2dt include template")
-    _require_file(HYPODD_TEMPLATE, "local hypoDD include template")
-    _require_file(HYPODD_DOCKERFILE, "local HypoDD Dockerfile")
+    if ctx.raw.hypodd["relocation"]["idat"] in {1, 3}:
+        dtcc_path = Path(ctx.paths.dd_dtcc_file)
+        _require_file(dtcc_path, "cross-correlation differential-time input", allow_empty=True)
+    configuration_dir = Path(ctx.config_path).parent / "hypodd"
+    if not configuration_dir.is_dir():
+        configuration_dir = HYPODD_CONFIGURATION_DIR
+    _require_file(configuration_dir / PH2DT_INCLUDE_NAME, "local ph2dt include template")
+    _require_file(configuration_dir / HYPODD_INCLUDE_NAME, "local hypoDD include template")
+    _require_file(configuration_dir / "Dockerfile", "local HypoDD Dockerfile")
 
     return ph2dt_input_dir, ph2dt_output_dir, hypodd_input_dir
 
@@ -605,6 +609,10 @@ def _run(ctx):
     mode = _validate_dimension_config(cfg)
     _model_rows(cfg["velocity_model"])
     ph2dt_input_dir, ph2dt_output_dir, hypodd_input_dir = _prepare_run_dirs(ctx)
+    configuration_dir = Path(ctx.config_path).parent / "hypodd"
+    if not configuration_dir.is_dir():
+        configuration_dir = HYPODD_CONFIGURATION_DIR
+    dockerfile = configuration_dir / "Dockerfile"
     hypodd_dir = Path(ctx.paths.hypodd_dir)
     output_dir = Path(ctx.paths.hypodd_output_dir)
     phase_path = Path(ctx.paths.dd_output_file)
@@ -626,7 +634,7 @@ def _run(ctx):
     with tempfile.TemporaryDirectory(prefix="seimlai-hypodd-") as build_dir_name:
         build_dir = Path(build_dir_name)
         ph2dt_values = _render_include(
-            PH2DT_TEMPLATE,
+            configuration_dir / PH2DT_INCLUDE_NAME,
             build_dir / PH2DT_INCLUDE_NAME,
             mode,
             ph2dt_auto,
@@ -637,8 +645,8 @@ def _run(ctx):
         print("ph2dt dimensions: " + ", ".join(f"{key}={value}" for key, value in ph2dt_values.items()))
 
         ph2dt_content = (build_dir / PH2DT_INCLUDE_NAME).read_text(encoding="utf-8")
-        ph2dt_image = _derived_image_name(cfg["docker_image"], "ph2dt", ph2dt_content)
-        _ensure_docker_image(ph2dt_image, "ph2dt-runtime", "ph2dt", build_dir, output_dir)
+        ph2dt_image = _derived_image_name(cfg["docker_image"], "ph2dt", ph2dt_content, dockerfile)
+        _ensure_docker_image(ph2dt_image, "ph2dt-runtime", "ph2dt", build_dir, output_dir, dockerfile)
         _run_docker_command(
             ph2dt_image,
             hypodd_dir,
@@ -654,7 +662,7 @@ def _run(ctx):
 
         hypodd_auto, hypodd_minimums = _hypodd_dimensions(hypodd_input_dir, cfg)
         hypodd_values = _render_include(
-            HYPODD_TEMPLATE,
+            configuration_dir / HYPODD_INCLUDE_NAME,
             build_dir / HYPODD_INCLUDE_NAME,
             mode,
             hypodd_auto,
@@ -665,8 +673,8 @@ def _run(ctx):
         print("hypoDD dimensions: " + ", ".join(f"{key}={value}" for key, value in hypodd_values.items()))
 
         hypodd_content = (build_dir / HYPODD_INCLUDE_NAME).read_text(encoding="utf-8")
-        hypodd_image = _derived_image_name(cfg["docker_image"], "hypodd", hypodd_content)
-        _ensure_docker_image(hypodd_image, "hypodd-runtime", "hypoDD", build_dir, output_dir)
+        hypodd_image = _derived_image_name(cfg["docker_image"], "hypodd", hypodd_content, dockerfile)
+        _ensure_docker_image(hypodd_image, "hypodd-runtime", "hypoDD", build_dir, output_dir, dockerfile)
         _run_docker_command(
             hypodd_image,
             hypodd_dir,

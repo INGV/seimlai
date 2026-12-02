@@ -22,11 +22,18 @@ dependencies = [
     "tqdm",
 ]
 
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+]
+
 [project.scripts]
 seismic-workflow = "seimlai.main:main"
+seimlai-web = "Interface.backend.app:main"
 
 [tool.setuptools.packages.find]
-include = ["seimlai*"]
+include = ["seimlai*", "Interface", "Interface.backend*"]
 
 [tool.setuptools.package-data]
 seimlai = ["logo/clilogo.txt"]

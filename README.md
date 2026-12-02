@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/seimlai-logo_2.png" alt="SeiMLAI logo" width="600">
+  <img src="Interface/frontend/public/assets/seimlai-logo_2.png" alt="SeiMLAI logo" width="600">
 </p>
 
 # SeiMLAI: SEIsmic catalog for Machine Learning And Imaging
@@ -57,6 +57,122 @@ The user-editable settings are in [user_configuration/config.yaml](./user_config
 | `python main.py plot-catalog` | Run optional catalog plotting. |
 | `python main.py threshold-analysis` | Run optional threshold comparison plots. |
 
+## Independent web interface (React + FastAPI)
+
+The browser frontend lives in `Interface/frontend/` and communicates with the Python
+HTTP/WebSocket API in `Interface/backend/`. Backend services live in
+`Interface/backend/services/`.
+
+### Easy start: two terminals
+
+Use the scientific Conda environment named `catalog` and Node.js 22.12+ or 24.
+If the environment has not been installed yet, create it with
+`conda env update -n catalog -f environment.yml`. Install the API dependencies once:
+
+```bash
+conda run -n catalog python -m pip install 'fastapi>=0.115,<1' 'uvicorn[standard]>=0.30,<1'
+```
+
+From the repository root, start the backend in terminal 1:
+
+```bash
+./open-seimlai backend
+```
+
+Start the frontend in terminal 2:
+
+```bash
+./open-seimlai frontend
+```
+
+The frontend installs its dependencies on first use and opens the **homepage** at
+**http://127.0.0.1:5173/**. Choose **Open workspace**, review the configuration,
+and use **Run full workflow** or the individual stage controls. HTTP requests and
+live progress go through Vite to the host scientific backend on port 8000.
+Keep both terminals open; press **Ctrl+C** in each to stop its service.
+Docker is only needed for the pipeline stages that use HypoEllipse/HypoDD,
+not to serve this interface. Errors and pipeline output appear in the backend terminal.
+
+If an older launch is still running, stop its host API before starting the new
+backend (port 8000 must be free). The launcher no longer starts background
+processes or uses PID/log files.
+
+### Stopping and restarting
+
+1. Press **Ctrl+C** in the frontend terminal.
+2. Press **Ctrl+C** in the backend terminal.
+3. Restart with `./open-seimlai backend` and `./open-seimlai frontend` in separate
+   terminals.
+
+The obsolete Docker website has been removed. If a container from an older
+checkout still exists, stop it with `docker stop seimlai-web-1`. Docker remains
+required for the containerized scientific location stages.
+
+If startup reports that a port is already in use, identify its listener:
+
+```bash
+lsof -nP -iTCP:5173 -iTCP:8000 -iTCP:8001 -iTCP:8080 -sTCP:LISTEN
+```
+
+The new frontend uses 5173 and the backend uses 8000. Ports 8001 and 8080 may
+belong to older SeiMLAI launches. Stop a confirmed old SeiMLAI process in its
+terminal, or use `kill -TERM <PID>` with its actual PID from the output. An empty
+listing means these ports are free. Stopping services does not delete your
+configuration, case studies, or downloaded data.
+
+### Web interface file layout
+
+| Path | Responsibility |
+| --- | --- |
+| `open-seimlai` | Starts the backend or frontend from the repository directory. |
+| `Interface/frontend/src/main.tsx` | Routes between the homepage and workspace. |
+| `Interface/frontend/src/Landing.tsx`, `Landing.css` | Homepage content and animation. |
+| `Interface/frontend/src/Workspace.tsx` | Pipeline controls, configuration, and live progress. |
+| `Interface/frontend/src/SeismicMap.tsx` | Cesium catalog viewer and geographic selection. |
+| `Interface/frontend/src/api.ts` | HTTP client and shared frontend data types. |
+| `Interface/frontend/vite.config.ts` | Frontend development server and API/WebSocket proxy. |
+| `Interface/backend/app.py` | FastAPI endpoints and optional built-frontend serving. |
+| `Interface/backend/services/` | Shared configuration, pipeline, and catalog services. |
+
+For a built frontend served directly by FastAPI, run `npm ci` and `npm run build`
+in `Interface/frontend/`, then start the backend and open **http://127.0.0.1:8000/**.
+Rebuild after frontend changes when using this alternative. The two-terminal
+startup above serves frontend changes immediately.
+
+The workspace includes the five processing stages, continuation/selection and
+utilities, case-study selection, all configuration sections, geographic bounds
+selection, editable/uploadable HypoEllipse and HypoDD templates, live logs and
+a Cesium 3D map. Catalog selection and camera state stay in the browser.
+Configuration and model-file writes detect stale edits; model files retain a
+`.bak` copy. Configuration saves retain the existing YAML comments and
+case-study snapshots through the original configuration service.
+
+**Execution model:** one trusted machine workspace, one pipeline, one API
+process/worker. Browsers intentionally share the saved configuration, active
+case study and execution state. This is not an isolated multiuser job system.
+The API defaults to loopback and has no authentication; remote deployment needs
+an authenticated HTTPS reverse proxy with WebSocket forwarding and preserved
+Host/Origin, before exposing the API beyond the machine. Keep a single worker.
+The scientific services live in `Interface/backend/services/`; the scientific
+processing workflow remains available through the CLI.
+
+**3D depth reference:** event height is `offset_m - depth_km * 1000`, without
+vertical exaggeration. The map starts with a zero offset, treats the ellipsoid
+as the surface and provides a datum offset control. Catalog depth and station
+elevation datums must be checked before interpreting vertical alignment;
+no geoid conversion or topographic terrain is provided. Globe transparency and
+underground camera navigation expose the hypocenters. Basemaps require network
+access; the default viewer does not require a Cesium ion account or token.
+The home animation is explicitly illustrative and is separate from live data.
+
+API contract checks (using the scientific environment with `httpx` installed):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+These checks use temporary configuration/workspace files and mocked job starts;
+they never download waveforms or execute the scientific pipeline.
 
 ## Numbered Workflow Stages
 
