@@ -85,7 +85,7 @@ def _apply_context(ctx):
         "CC_MAX_ABS_DT_SECONDS": float(
             _cfg_value(cfg, "max_abs_dt_seconds", 2.0)
         ),
-        "CC_MAX_NEIGHBORS": int(_cfg_value(cfg, "max_neighbors", 20)),
+        "CC_MAX_NEIGHBORS": int(_cfg_value(cfg, "max_neighbors", 50)),
         "FREQ_MIN": float(_cfg_value(cfg, "freq_min")),
         "FREQ_MAX": float(_cfg_value(cfg, "freq_max")),
         "FILTER_PAD_SECONDS": float(_cfg_value(cfg, "filter_pad_seconds", 1.0)),
