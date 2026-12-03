@@ -367,12 +367,10 @@ def validate_config(raw: dict[str, Any]) -> None:
 
 
 def case_study_root(case_study: dict[str, Any]) -> Path:
-    base_dir = Path.cwd()
-    if case_study["personal_folder"]:
-        return Path(case_study["personal_folder"])
-    new_root = base_dir / "case_studies" / case_study["name"]
-    legacy_root = base_dir / case_study["name"]
-    return legacy_root if legacy_root.is_dir() and not new_root.exists() else new_root
+    name = case_study["name"]
+    if not isinstance(name, str) or not name.strip() or Path(name).name != name or name == "..":
+        raise ValueError("Case study name must be a single directory name.")
+    return Path.cwd() / "case_studies" / name
 
 
 def build_context(config_path: str | Path = "user_configuration/config.yaml") -> RuntimeContext:
@@ -410,6 +408,8 @@ def build_context(config_path: str | Path = "user_configuration/config.yaml") ->
     base_dir = Path.cwd()
     project_root = case_study_root(raw.case_study)
     archive_dir = project_root / "archive"
+    personal_folder = raw.case_study["personal_folder"]
+    input_archive = Path(personal_folder) / "archive" if personal_folder else archive_dir
     output_base = project_root / "output"
     threshold_dir = output_base / f"threshold_p{p_threshold}_s{s_threshold}"
     threshold_comparison_dir = output_base / "threshold_comparison"
@@ -429,9 +429,9 @@ def build_context(config_path: str | Path = "user_configuration/config.yaml") ->
         base_dir=base_dir,
         project_root=project_root,
         archive_dir=archive_dir,
-        root_dir=archive_dir / "waveforms",
-        inventory_dir=archive_dir / "inventory",
-        waveform_base=archive_dir / "waveforms" / year_str,
+        root_dir=input_archive / "waveforms",
+        inventory_dir=input_archive / "inventory",
+        waveform_base=input_archive / "waveforms" / year_str,
         output_base=output_base,
         threshold_dir=threshold_dir,
         threshold_comparison_dir=threshold_comparison_dir,
@@ -453,7 +453,7 @@ def build_context(config_path: str | Path = "user_configuration/config.yaml") ->
         filtered_locations_csv_path=hypoellipse_output_dir / f"filtered_locations_{thr}.csv",
         filtered_phases_csv_path=hypoellipse_output_dir / f"filtered_phases_{thr}.csv",
         phs_file_path=h71_filtered_dir / "out_conv.phs",
-        stations_csv_path=archive_dir / station_file_name,
+        stations_csv_path=input_archive / station_file_name,
         dd_output_file=dd_dir / f"travel_{thr}.dat",
         dd_station_file=dd_dir / f"station_{thr}.dat",
         dd_dtcc_file=hypodd_input_dir / "dt.cc",

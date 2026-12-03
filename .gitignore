@@ -5,7 +5,8 @@ layout_test
 *.bak_*.yaml
 *.tmp
 case_study/
-case_studies
+/case_studies/*
+!/case_studies/.gitkeep
 Interface/frontend/node_modules/
 Interface/frontend/dist/
 Interface/frontend/public/cesium/

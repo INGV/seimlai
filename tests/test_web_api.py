@@ -26,6 +26,7 @@ class WebAPITest(unittest.TestCase):
         self.addCleanup(os.chdir, self.previous_cwd)
         self.root = Path(self.temp.name)
         (self.root / "user_configuration").mkdir()
+        (self.root / "case_studies").mkdir()
         self.path = self.root / "user_configuration/config.yaml"
         self.path.write_bytes((ROOT / "user_configuration/config.default.yaml").read_bytes())
         (self.path.parent / "config.default.yaml").write_bytes(self.path.read_bytes())
@@ -51,6 +52,46 @@ class WebAPITest(unittest.TestCase):
 
     def config(self):
         return self.client.get("/api/config").json()
+
+    def test_startup_leaves_case_studies_empty(self):
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+        self.assertEqual(list((self.root / "case_studies").iterdir()), [])
+        self.assertEqual(self.app.state.config.config_path, self.path)
+        self.assertEqual(self.path.read_bytes(), (ROOT / "user_configuration/config.default.yaml").read_bytes())
+
+    def test_external_archive_keeps_case_files_and_outputs_local(self):
+        from seimlai import download
+        from seimlai.context import build_context, ensure_initial_directories
+        from seimlai.main import STEPS, clean_archive, select_steps
+
+        external = self.root / "external-data"
+        archive = external / "archive"
+        archive.mkdir(parents=True)
+        (archive / "stations.csv").write_text("station metadata\n")
+        request = self.config()
+        request["data"]["case_study"]["personal_folder"] = str(external)
+        saved = self.client.put("/api/config", json=request)
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        with TestClient(create_app(str(self.path))) as client:
+            config = client.get("/api/config").json()["data"]["case_study"]
+            self.assertEqual(config["personal_folder"], str(external))
+            case_root = self.root.resolve() / "case_studies" / config["name"]
+            local = case_root / "user_configuration/config.yaml"
+            self.assertEqual(client.app.state.config.config_path, local.resolve())
+            ctx = build_context(local)
+            self.assertEqual(ctx.paths.root_dir, archive / "waveforms")
+            self.assertEqual(ctx.paths.inventory_dir, archive / "inventory")
+            self.assertEqual(ctx.paths.stations_csv_path, archive / "stations.csv")
+            self.assertEqual(ctx.paths.output_base, case_root / "output")
+            ensure_initial_directories(ctx)
+            self.assertTrue(ctx.paths.output_base.is_dir())
+            self.assertEqual(select_steps(STEPS, ctx, only_steps=["01"]), [])
+            with patch.object(download, "_run") as run:
+                download.run(ctx)
+                run.assert_not_called()
+            clean_archive(ctx)
+            self.assertEqual(set(external.rglob("*")), {archive, archive / "stations.csv"})
 
     def test_config_save_preserves_comments_and_rejects_stale_edit(self):
         current = self.config()
@@ -105,6 +146,8 @@ class WebAPITest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/catalogs/gamma").json()["events"], [])
 
     def test_model_file_versioning_and_backup(self):
+        saved = self.client.put("/api/config", json=self.config())
+        self.assertEqual(saved.status_code, 200, saved.text)
         path = "/api/files/hypoellipse/grad.mod"
         current = self.client.get(path).json()
         current["content"] = "model one\n"
@@ -131,6 +174,8 @@ class WebAPITest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/cases/select", json={"path": str(self.root), "version": response.json()["version"]}).status_code, 404)
 
     def test_case_files_and_pipeline_follow_active_case(self):
+        saved = self.client.put("/api/config", json=self.config())
+        self.assertEqual(saved.status_code, 200, saved.text)
         first = self.app.state.config.config_path
         path = "/api/files/hypoellipse/grad.mod"
         original_file = self.client.get(path).json()

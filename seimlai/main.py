@@ -26,6 +26,7 @@ import time
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.resources import files
+from pathlib import Path
 from typing import Callable
 
 import os
@@ -98,6 +99,9 @@ def clean_archive(ctx):
     project_path = ctx.paths.project_root.resolve()
     if archive_path != project_path / "archive":
         raise RuntimeError(f"Refusing to clean unexpected archive path: {archive_path}")
+    personal_folder = ctx.raw.case_study["personal_folder"]
+    if personal_folder and (Path(personal_folder) / "archive").resolve().is_relative_to(archive_path):
+        raise RuntimeError("Refusing to clean the archive configured as personal input.")
 
     project_path.mkdir(parents=True, exist_ok=True)
     lock_path = project_path / ".archive.lock"
@@ -231,9 +235,8 @@ def select_steps(pipeline, ctx, from_step=None, only_steps=None, phase_label="wo
                 sys.exit(1)
         steps_to_run = [s for s in pipeline if s.id in only_steps]
 
-    if any(step.id == "01" for step in steps_to_run):
-        if ctx.raw.case_study["personal_folder"] is not None and not ctx.raw.case_study["download_data"]:
-            steps_to_run = [s for s in steps_to_run if s.id != "01"]
+    if ctx.raw.case_study["personal_folder"]:
+        steps_to_run = [s for s in steps_to_run if s.id != "01"]
 
     return steps_to_run
 

@@ -159,6 +159,10 @@ def process_single_channel(net_code, sta_code, comp, t0, t1, year, day_of_year):
 
 
 def run(ctx):
+    if ctx.raw.case_study["personal_folder"]:
+        print("\n[SKIP] Using the input archive from personal_folder. No data will be downloaded.")
+        return
+
     lock_path = ctx.paths.project_root / ".archive.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a") as archive_lock:
@@ -169,11 +173,6 @@ def run(ctx):
 def _run(ctx):
     global io_lock, log_file, station_metadata
     _apply_context(ctx)
-
-    if PERSONAL_FOLDER is not None and not DOWNLOAD_DATA:
-        print(f"\n[SKIP] PERSONAL_FOLDER is set but DOWNLOAD_DATA is False in user_configuration/config.yaml.")
-        print("      Skipping download (Step 01). Set download_data = true to download to personal_folder.")
-        return
 
     # === Create directories ===
     os.makedirs(root_dir, exist_ok=True)
