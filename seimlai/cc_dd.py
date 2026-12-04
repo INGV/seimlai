@@ -194,7 +194,7 @@ def _window_spec(phase):
 
 
 def _prepare_pick_window(stream, pick_time, phase):
-    """Filter one padded local trace, then return the correlation window and SNR."""
+    """Filter locally and align a fixed-size window to the pick at native rate."""
     before, after, max_lag = _window_spec(phase)
     core_start = pick_time - before - max_lag / 2.0
     core_end = pick_time + after + max_lag / 2.0
@@ -207,7 +207,7 @@ def _prepare_pick_window(stream, pick_time, phase):
     )
     if trace is None:
         return None
-    local = trace.copy().slice(read_start, read_end)
+    local = trace.slice(read_start, read_end).copy()
     try:
         local.detrend("linear").detrend("demean")
         local.taper(max_percentage=0.05, type="cosine")
@@ -215,7 +215,18 @@ def _prepare_pick_window(stream, pick_time, phase):
                      corners=4, zerophase=True)
     except Exception:
         return None
-    data = np.asarray(local.slice(core_start, core_end).data, dtype=np.float32)
+    rate = float(local.stats.sampling_rate)
+    duration = before + after + max_lag
+    # Round the number of intervals, then include the sample at the start.
+    sample_count = int(np.floor(duration * rate + 0.5)) + 1
+    try:
+        aligned = local.copy().interpolate(
+            sampling_rate=rate, method="lanczos", starttime=core_start,
+            npts=sample_count, a=20,
+        )
+    except (ValueError, ArithmeticError):
+        return None
+    data = np.asarray(aligned.data, dtype=np.float32)
     if data.size < 3 or not np.isfinite(data).all():
         return None
     # Noise is the padded data immediately before the actual CC window.
@@ -227,7 +238,7 @@ def _prepare_pick_window(stream, pick_time, phase):
     noise_rms = np.sqrt(np.mean(noise ** 2))
     signal_rms = np.sqrt(np.mean(signal ** 2))
     snr = signal_rms / max(noise_rms, np.finfo(float).eps)
-    return data.copy(), float(local.stats.sampling_rate), float(snr)
+    return data, rate, float(snr)
 
 
 def _extract_pick_windows(catalog, pick_maps, debug_counts):
@@ -580,6 +591,8 @@ def _process_event_pair_cpu(task):
             counts[station]["peak_rejected"] += 1
     if len(lines) < CC_MIN_READINGS_PER_PAIR:
         lines = []
+    else:
+        lines.insert(0, f"# {id1:>9} {id2:>9} 0.0\n")
     return task[0], lines, {station: dict(value) for station, value in counts.items()}
 
 
