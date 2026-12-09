@@ -40,7 +40,7 @@ const pretty = (value: string) => value.replaceAll("_", " ");
 // Based on user_configuration/config.yaml and the pipeline's parameter handling.
 const configDescriptions: Partial<Record<string, string>> = {
   "case_study.name": "Name of the case study folder.",
-  "case_study.personal_folder": "Path to the folder containing your waveform metadata. Leave blank to use the default location.",
+  "case_study.personal_folder": "Optional input folder containing archive/ with waveforms, inventory and stations.csv. The workflow skips downloading when this is set.",
   "case_study.download_data": "Download waveform data for this case study.",
   "geography.minlatitude": "Southern latitude of the study area, in decimal degrees.",
   "geography.maxlatitude": "Northern latitude of the study area, in decimal degrees.",

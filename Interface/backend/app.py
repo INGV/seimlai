@@ -66,7 +66,9 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.config = ConfigService(config_path)
-        app.state.config.select_case(case_study_root(app.state.config.data["case_study"]))
+        case_root = case_study_root(app.state.config.data["case_study"])
+        if case_root.is_dir():
+            app.state.config.select_case(case_root)
         app.state.config_version = version()
         app.state.pipeline = PipelineService()
         app.state.watcher = CatalogWatcher(str(app.state.config.config_path))
