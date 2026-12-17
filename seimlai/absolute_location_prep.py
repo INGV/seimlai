@@ -319,56 +319,51 @@ def dec_to_degmin(dec_deg, is_lat=True):
     Convert decimal degrees to degrees + minutes format.
     Example: 42.8295 -> '42N49.77'
     """
-    degrees = int(dec_deg)
-    minutes = abs(dec_deg - degrees) * 60
+    limit = 90 if is_lat else 180
+    if not -limit <= dec_deg <= limit:
+        coordinate = "latitude" if is_lat else "longitude"
+        raise ValueError(f"Invalid station {coordinate}: {dec_deg}")
+
+    absolute = abs(dec_deg)
+    degrees = int(absolute)
+    minutes = round((absolute - degrees) * 60, 2)
+    if minutes == 60:
+        degrees += 1
+        minutes = 0.0
+
     direction = ('N' if dec_deg >= 0 else 'S') if is_lat else ('E' if dec_deg >= 0 else 'W')
-    return f"{abs(degrees):02d}{direction}{minutes:05.2f}"
+    degree_field = f"{degrees:02d}" if is_lat else f"{degrees:3d}"
+    return f"{degree_field}{direction}{minutes:05.2f}"
 
 
 def convert_station_file_for_hypoellipse():
-    df = pd.read_csv(stations_csv_path)
-
+    df = pd.read_csv(stations_csv_path, dtype={"station": str})
     os.makedirs(h71_filtered_dir, exist_ok=True)
 
     lines = []
-
+    seen = set()
     for _, row in df.iterrows():
-        code_full = str(row["station"])
-        code_len = len(code_full)
-        code = code_full[:5]
+        code = str(row["station"]).strip() if pd.notna(row["station"]) else ""
+        if not (1 <= len(code) <= 5 and code.isascii() and code.isalnum()):
+            raise ValueError(f"Invalid HypoEllipse station code: {code!r}")
+        if code in seen:
+            raise ValueError(f"Duplicate station code in stations.csv: {code}")
+        seen.add(code)
 
+        station = f" {code}" if len(code) == 3 else f"{code[:4]:<4}"
         lat = dec_to_degmin(row["latitude"], is_lat=True)
         lon = dec_to_degmin(row["longitude"], is_lat=False)
-        elev = int(round(row["elevation"]))
-        depth = 0
-        weight = 1.00
+        elevation = int(round(row["elevation"]))
+        if len(str(elevation)) > 5:
+            raise ValueError(f"Station {code} elevation does not fit the HypoEllipse field.")
 
-        elev_str = f"{elev:>5}"
-
-        if code_len == 3:
-            line1 = f" {code}{lat}  {lon}{elev_str}"
-        elif code_len == 4:
-            line1 = f"{code:<4}{lat}  {lon}{elev_str}"
-        elif code_len >= 5:
-            base_line1 = f"{code[:4]:<4}{lat}  {lon}{elev_str}"
-            padding = " " * max(0, 79 - len(base_line1))
-            line1 = base_line1 + padding + code[4]
-        else:
-            line1 = f"{code[:4]:<4}{lat}  {lon}{elev_str}"
-
-        if code_len == 3:
-            line2 = f" {code}*{depth:6d}{weight:10.2f}"
-        elif code_len == 4:
-            line2 = f"{code[:4]:<4}*{depth:6d}{weight:10.2f}"
-        elif code_len >= 5:
-            base_line2 = f"{code[:4]:<4}*{depth:6d}{weight:10.2f}"
-            padding2 = " " * max(0, 79 - len(base_line2))
-            line2 = base_line2 + padding2 + code[4]
-        else:
-            line2 = f"{code[:4]:<4}*{depth:6d}{weight:10.2f}"
-
-        lines.append(line1)
-        lines.append(line2)
+        location = f"{station}{lat} {lon}{elevation:5d}"
+        settings = f"{station}*{0:6d}{1.0:10.2f}"
+        if len(code) == 5:
+            # HypoEllipse's station extension occupies column 80.
+            location = location.ljust(79) + code[4]
+            settings = settings.ljust(79) + code[4]
+        lines.extend((location, settings))
 
     output_path = os.path.join(h71_filtered_dir, "all.he")
     with open(output_path, "w") as f:

@@ -8,7 +8,7 @@ case "${1:-}" in
     frontend)
         cd Interface/frontend
         if ! command -v npm >/dev/null 2>&1; then
-            echo "Install Node.js 22.12+ or 24 (including npm), then try again." >&2
+            echo "Install Node.js 22.17 or newer (including npm), then try again." >&2
             exit 1
         fi
         if [[ ! -d node_modules ]]; then
@@ -32,27 +32,15 @@ case "${1:-}" in
         ;;
 esac
 
-CONDA_EXE="$(command -v conda || true)"
-if [[ -z "$CONDA_EXE" ]]; then
-    for candidate in \
-        "$HOME/miniconda3/bin/conda" \
-        "$HOME/anaconda3/bin/conda" \
-        "$HOME/opt/miniconda3/bin/conda" \
-        "/opt/homebrew/Caskroom/miniconda/base/bin/conda"; do
-        if [[ -x "$candidate" ]]; then
-            CONDA_EXE="$candidate"
-            break
-        fi
-    done
-fi
+CONDA_EXE="${CONDA_EXE:-$(type -P conda || true)}"
 
 if [[ -z "$CONDA_EXE" ]]; then
-    echo "Conda was not found." >&2
+    echo "Conda was not found. Open a terminal where 'conda --version' works, then try again." >&2
     exit 1
 fi
 
 if ! "$CONDA_EXE" env list | awk '{print $1}' | grep -qx catalog; then
-    echo "Conda environment 'catalog' was not found." >&2
+    echo "Conda environment 'catalog' was not found. Run: conda env update -n catalog -f environment.yml" >&2
     exit 1
 fi
 

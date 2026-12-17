@@ -13,6 +13,7 @@ Created on Tue Jul 29 09:10:01 2025
 
 #import libraries
 import os
+from math import ceil, floor
 
 import obspy
 from obspy.clients.fdsn import Client
@@ -20,7 +21,7 @@ from obspy import UTCDateTime
 from obspy.core.utcdatetime import UTCDateTime
 from obspy.signal.filter import bandpass
 from obspy.geodetics import gps2dist_azimuth
-from pyproj import CRS, Transformer
+from pyproj import Transformer
 import pandas as pd
 import numpy as np
 from collections import Counter
@@ -38,15 +39,46 @@ sns.set_style("ticks")
 
 
 def _apply_context(ctx):
-    globals().update(ctx.legacy_globals(include_geo=True))
+    globals().update(ctx.legacy_globals())
+
+
+def association_projection(ctx):
+    """Build the projection and consistent search bounds for the association."""
+    geography = ctx.raw.geography
+    west = float(geography["minlongitude"])
+    east = float(geography["maxlongitude"])
+    south = float(geography["minlatitude"])
+    north = float(geography["maxlatitude"])
+    if not (-180 <= west < east <= 180 and -80 <= south < north <= 84):
+        raise ValueError("Automatic UTM requires ordered longitude and latitude bounds within the UTM domain.")
+
+    longitude = (west + east) / 2
+    latitude = (south + north) / 2
+    zone = min(60, floor((longitude + 180) / 6) + 1)
+    epsg = (32600 if latitude >= 0 else 32700) + zone
+    projection = Transformer.from_crs(4326, epsg, always_xy=True)
+    xmin, ymin, xmax, ymax = projection.transform_bounds(west, south, east, north, errcheck=True)
+    xlim = (floor(xmin / 1000), ceil(xmax / 1000))
+    ylim = (floor(ymin / 1000), ceil(ymax / 1000))
+
+    config = dict(ctx.derived.gamma_config)
+    config["x(km)"] = xlim
+    config["y(km)"] = ylim
+    config["bfgs_bounds"] = (
+        (xlim[0] - 1, xlim[1] + 1),
+        (ylim[0] - 1, ylim[1] + 1),
+        *config["bfgs_bounds"][2:],
+    )
+    if config.get("eikonal") is not None:
+        config["eikonal"] = {**config["eikonal"], "xlim": xlim, "ylim": ylim}
+    print(f"GaMMA projection: EPSG:{epsg} | x (km): {xlim} | y (km): {ylim}")
+    return projection, config
 
 
 def run(ctx):
     _apply_context(ctx)
+    station_projection, config = association_projection(ctx)
     # Set GMT library path before importing pygmt
-    if GMT_LIBRARY_PATH:
-        os.environ["GMT_LIBRARY_PATH"] = GMT_LIBRARY_PATH
-    import pygmt
 
     # Define output directory
     os.makedirs(output_dir, exist_ok=True)
@@ -55,9 +87,9 @@ def run(ctx):
     def process_stations(file_path):
         stations_df = pd.read_csv(file_path)
         
-        # Coordinate Conversion in UTM 33N
+        # Project station coordinates for association
         stations_df["x(km)"], stations_df["y(km)"] = zip(
-            *stations_df.apply(lambda row: transformer.transform(row["longitude"], row["latitude"]), axis=1)
+            *stations_df.apply(lambda row: station_projection.transform(row["longitude"], row["latitude"]), axis=1)
         )
         # km conversion
         stations_df["x(km)"] /= 1e3
@@ -200,10 +232,12 @@ def run(ctx):
     print(f"Associated picks saved in {output_associated_picks}!")
     
     #CONVERT FROM km to ° COORDINATES 
-    transformer_inv = Transformer.from_crs(utm33n, wgs84, always_xy=True) 
     x_col = "x(km)" if "x(km)" in catalog.columns else "x"
     y_col = "y(km)" if "y(km)" in catalog.columns else "y"
-    lon_lat = [transformer_inv.transform(x * 1e3, y * 1e3) for x, y in zip(catalog[x_col], catalog[y_col])]
+    lon_lat = [
+        station_projection.transform(x * 1e3, y * 1e3, direction="INVERSE")
+        for x, y in zip(catalog[x_col], catalog[y_col])
+    ]
     catalog["longitude"] = [coord[0] for coord in lon_lat]
     catalog["latitude"] = [coord[1] for coord in lon_lat]
     
@@ -214,10 +248,12 @@ def run(ctx):
     catalog.to_csv(catalog_file, index=False)
     print("Seismic catalog saved in seismic_catalog_with_latlon.csv with longitude and latitude only.")
     
-    # Use PyGMT to plot the seismicity
+    # Generate the map after the catalog and picks have been saved.
+    if GMT_LIBRARY_PATH:
+        os.environ["GMT_LIBRARY_PATH"] = GMT_LIBRARY_PATH
+    import pygmt
     pygmt.config(GMT_VERBOSE="q")
-    # 1. Central Italy range
-    region = [12.5, 14.00, 42.00, 43.50]
+    region = plot_region
     
     # 2. Figure
     fig = pygmt.Figure()
@@ -225,10 +261,7 @@ def run(ctx):
     # 3. Topography Colormap 
     pygmt.makecpt(cmap="gray", series=[-1000, 3000,1], truncate="0.4/1.0",continuous=True)
     
-    if starttime.date == endtime.date:
-        map_title = f"Central Italy - {starttime.strftime('%Y/%m/%d')} Seismicity"
-    else:
-        map_title = f"Central Italy Seismicity ({starttime.strftime('%Y/%m/%d')} - {endtime.strftime('%Y/%m/%d')})"
+    map_title = plot_map_title
 
     # 4. Topography with realistic shading
     fig.grdimage(
@@ -244,10 +277,12 @@ def run(ctx):
     fig.coast(shorelines="1/0.25p,black", resolution="h")
     
     # 6. Depth colormap (continuous viridis)
+    minimum_depth = float(catalog["z(km)"].min())
+    maximum_depth = float(catalog["z(km)"].max())
     pygmt.makecpt(
         cmap="viridis",
-        series=[catalog["z(km)"].min(), catalog["z(km)"].max(),1],
-        continuous=True
+        series=[minimum_depth, max(maximum_depth, minimum_depth + 1), 1],
+        continuous=True,
     )
     
     # 7. Plot earthquakes (viridis, no black outline)
@@ -286,29 +321,29 @@ def run(ctx):
     fig.basemap(map_scale="jBL+o0.3c/-1.5c+w10k+f+l")
     
     # 12. Inset map of Italy centered on the Apennines
-    with fig.inset(position="jTR+w3.5c+o0.3c", box="+gwhite+p1p,black"):
-        fig.coast(
-            region=[8, 17, 40.5, 47],
-            projection="M3.5c",
-            land="gray85",
-            water="white",
-            shorelines="0.25p,black"
-        )
-        rect = [
-            [region[0], region[2]],
-            [region[1], region[2]],
-            [region[1], region[3]],
-            [region[0], region[3]],
-            [region[0], region[2]],
-        ]
-        fig.plot(data=rect, pen="1p,red")
+    west, east, south, north = region
+    if 8 <= west < east <= 17 and 37 <= south < north <= 47:
+        with fig.inset(position="jTR+w3.5c+o0.3c", box="+gwhite+p1p,black"):
+            fig.coast(
+                region=[8, 17, 40.5, 47],
+                projection="M3.5c",
+                land="gray85",
+                water="white",
+                shorelines="0.25p,black"
+            )
+            rect = [
+                [region[0], region[2]],
+                [region[1], region[2]],
+                [region[1], region[3]],
+                [region[0], region[3]],
+                [region[0], region[2]],
+            ]
+            fig.plot(data=rect, pen="1p,red")
     
     # Save plot 
     output_file = os.path.join(output_dir, f"catalog_{date_tag_val}.pdf")
     fig.savefig(output_file, dpi=300)
     
-    # Show the plot
-    fig.show()
 
 
 def main():
