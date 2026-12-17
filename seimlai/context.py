@@ -153,8 +153,9 @@ class RuntimeContext:
         from pyproj import CRS, Transformer
 
         wgs84 = CRS.from_epsg(4326)
-        utm33n = CRS.from_epsg(32633)
-        return wgs84, utm33n, Transformer.from_crs(wgs84, utm33n, always_xy=True)
+        projected_epsg = self.raw.geography.get("projected_epsg", 32633)
+        projected_crs = CRS.from_epsg(projected_epsg)
+        return wgs84, projected_crs, Transformer.from_crs(wgs84, projected_crs, always_xy=True)
 
     @cached_property
     def fdsn_clients(self):
