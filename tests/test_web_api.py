@@ -170,6 +170,7 @@ class WebAPITest(unittest.TestCase):
         response = self.client.post("/api/cases/select", json={"path": str(target), "version": current["version"]})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["data"]["case_study"]["name"], "other")
+        self.assertEqual(yaml.safe_load(self.path.read_text())["case_study"]["personal_folder"], "case_studies/other")
         self.assertTrue((target / ".seimlai-config.yaml").exists())
         self.assertEqual(self.client.post("/api/cases/select", json={"path": str(self.root), "version": response.json()["version"]}).status_code, 404)
 

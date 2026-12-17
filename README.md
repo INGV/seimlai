@@ -12,19 +12,19 @@ The workflow can be run end-to-end from the command line or individual modules c
 
 The product package includes the existing Seisbench (Woollam et al., 2022) and PyGMT (Tian et al., 2026) libraries for seismic data analysis using machine learning and for the preliminary visualization of the resulting catalog, respectively.
 
-This repository can be used in two ways:
+This repository can be used in three ways:
 
-1. Run the seismic processing workflow from the command line.
-2. Import `seimlai/` from Python code when developing new tools, notebooks, or tests.
+1. [Open the web interface](#web-interface-quickstart) to configure and run the workflow in your browser.
+2. Run the seismic processing workflow from the command line.
+3. Import `seimlai/` from Python code when developing new tools, notebooks, or tests.
 
-If you are only using the workflow, start with the command-line section. You do not need to import Python modules manually.
+## Command-line quickstart
 
-## Installation & Quickstart
-
-Create or update the Conda environment, activate it, inspect the CLI, then run the workflow:
+From the repository root, create or update the `catalog` Conda environment,
+activate it, and run the workflow.
 
 ```bash
-conda env update -f environment.yml
+conda env update -n catalog -f environment.yml
 conda activate catalog
 python main.py --help
 python main.py --config user_configuration/config.yaml
@@ -57,68 +57,47 @@ The user-editable settings are in [user_configuration/config.yaml](./user_config
 | `python main.py plot-catalog` | Run optional catalog plotting. |
 | `python main.py threshold-analysis` | Run optional threshold comparison plots. |
 
-## Independent web interface (React + FastAPI)
+## Web interface quickstart
 
-The browser frontend lives in `Interface/frontend/` and communicates with the Python
-HTTP/WebSocket API in `Interface/backend/`. Backend services live in
-`Interface/backend/services/`.
+Use a Bash terminal with Conda and Node.js 22.17 or newer, including npm.
+Open both terminals in the repository root, the folder containing
+`open-seimlai` and `environment.yml`.
 
-### Easy start: two terminals
-
-Use the scientific Conda environment named `catalog` and Node.js 22.12+ or 24.
-If the environment has not been installed yet, create it with
-`conda env update -n catalog -f environment.yml`. Install the API dependencies once:
+### 1. Set up the backend once
 
 ```bash
+conda env update -n catalog -f environment.yml
 conda run -n catalog python -m pip install 'fastapi>=0.115,<1' 'uvicorn[standard]>=0.30,<1'
 ```
 
-From the repository root, start the backend in terminal 1:
+Case studies use `case_studies/<name>` by default. To use an existing folder
+elsewhere, set `case_study.personal_folder` in `user_configuration/config.yaml`.
+
+### 2. Start the backend in terminal 1
 
 ```bash
 ./open-seimlai backend
 ```
 
-Start the frontend in terminal 2:
+Wait for the backend to report that it is listening on port 8000.
+
+### 3. Start the frontend in terminal 2
 
 ```bash
 ./open-seimlai frontend
 ```
 
-The frontend installs its dependencies on first use and opens the **homepage** at
-**http://127.0.0.1:5173/**. Choose **Open workspace**, review the configuration,
-and use **Run full workflow** or the individual stage controls. HTTP requests and
-live progress go through Vite to the host scientific backend on port 8000.
-Keep both terminals open; press **Ctrl+C** in each to stop its service.
-Docker is only needed for the pipeline stages that use HypoEllipse/HypoDD,
-not to serve this interface. Errors and pipeline output appear in the backend terminal.
+On first launch, the frontend installs its dependencies and opens
+[the homepage](http://127.0.0.1:5173/) in your browser. Open that link
+manually if needed, then select **Open workspace**.
 
-If an older launch is still running, stop its host API before starting the new
-backend (port 8000 must be free). The launcher no longer starts background
-processes or uses PID/log files.
+Keep both terminals open while you use the interface. Press **Ctrl+C** in
+each terminal to stop it. If port 8000 or 5173 is busy, stop the service
+using that port and rerun the corresponding launcher command.
 
-### Stopping and restarting
-
-1. Press **Ctrl+C** in the frontend terminal.
-2. Press **Ctrl+C** in the backend terminal.
-3. Restart with `./open-seimlai backend` and `./open-seimlai frontend` in separate
-   terminals.
-
-The obsolete Docker website has been removed. If a container from an older
-checkout still exists, stop it with `docker stop seimlai-web-1`. Docker remains
-required for the containerized scientific location stages.
-
-If startup reports that a port is already in use, identify its listener:
-
-```bash
-lsof -nP -iTCP:5173 -iTCP:8000 -iTCP:8001 -iTCP:8080 -sTCP:LISTEN
-```
-
-The new frontend uses 5173 and the backend uses 8000. Ports 8001 and 8080 may
-belong to older SeiMLAI launches. Stop a confirmed old SeiMLAI process in its
-terminal, or use `kill -TERM <PID>` with its actual PID from the output. An empty
-listing means these ports are free. Stopping services does not delete your
-configuration, case studies, or downloaded data.
+Opening the workspace does not start the pipeline. Before running the full
+workflow, review the case-study settings and make sure GaMMA is installed
+for association and Docker is running for the HypoEllipse and HypoDD stages.
 
 ### Web interface file layout
 

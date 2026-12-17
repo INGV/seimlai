@@ -274,9 +274,15 @@ class ConfigService:
             raise ValueError(f"File {snapshot} is not a valid YAML mapping.")
         validate_config(data)
         self._raw_data = copy.deepcopy(data)
-        if source is None and data["case_study"]["name"] != path.name:
-            self._raw_data["case_study"]["personal_folder"] = None
-        self._raw_data["case_study"]["name"] = path.name
+        case = self._raw_data["case_study"]
+        if source is None and case["name"] != path.name:
+            case["name"] = path.name
+            default_root = case_study_root(case)
+            case["personal_folder"] = (
+                default_root.relative_to(Path.cwd()).as_posix()
+                if default_root.resolve() == path else str(path)
+            )
+        case["name"] = path.name
         try:
             if source is None:
                 source = (self.config_path.read_text(encoding="utf-8") if self.config_path.exists()
