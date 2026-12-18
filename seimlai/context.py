@@ -7,6 +7,14 @@ from pathlib import Path
 from typing import Any
 
 
+STREAMING_DEFAULTS = {
+    "picking_step_seconds": 10,
+    "association_interval_seconds": 30,
+    "association_lookback_seconds": 180,
+    "late_data_seconds": 60,
+}
+
+
 @dataclass(frozen=True)
 class RawConfig:
     case_study: dict[str, Any]
@@ -24,6 +32,7 @@ class RawConfig:
     hypodd: dict[str, Any]
     cc_dd: dict[str, Any]
     threshold_analysis: dict[str, Any]
+    streaming: dict[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -365,6 +374,25 @@ def validate_config(raw: dict[str, Any]) -> None:
 
     if missing:
         raise ValueError("Missing configuration keys: " + ", ".join(missing))
+
+    use_gpu = raw["cc_dd"]["use_gpu"]
+    if type(use_gpu) is not bool and use_gpu != "auto":
+        raise ValueError("cc_dd.use_gpu must be true, false, or 'auto'.")
+
+    if "streaming" in raw:
+        streaming = raw["streaming"]
+        if not isinstance(streaming, dict) or streaming.keys() - STREAMING_DEFAULTS.keys():
+            raise ValueError("streaming must be a mapping of known timing options.")
+        for key, value in streaming.items():
+            minimum = 0 if key == "late_data_seconds" else 1
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"streaming.{key} must be an integer >= {minimum}.")
+        settings = {**STREAMING_DEFAULTS, **streaming}
+        if settings["association_lookback_seconds"] < (
+            settings["late_data_seconds"] + settings["picking_step_seconds"]
+            + settings["association_interval_seconds"]
+        ):
+            raise ValueError("The association lookback must cover late data and both scheduling intervals.")
 
 
 def case_study_root(case_study: dict[str, Any]) -> Path:

@@ -304,13 +304,16 @@ def run(ctx):
     config = ctx.raw.cc_dd
     device = None
     device_name = "CPU"
-    if config["use_gpu"]:
+    mode = config["use_gpu"]
+    if mode is not False:
         device, device_name = ctx.device
         if device.type not in {"cuda", "mps"}:
-            raise RuntimeError(
-                "cc_dd.use_gpu is true, but PyTorch cannot access a CUDA or Apple MPS GPU. "
-                "Check the environment and GPU allocation, or set cc_dd.use_gpu: false."
-            )
+            if mode is True:
+                raise RuntimeError(
+                    "cc_dd.use_gpu is true, but PyTorch cannot access a CUDA or Apple MPS GPU. "
+                    "Check the environment and GPU allocation, or set cc_dd.use_gpu: false."
+                )
+            device, device_name = None, "CPU"
     print(f"Cross-correlation device: {device_name}", flush=True)
     catalog = read_catalog(ctx.paths.dd_output_file)
     vp_vs = float(ctx.raw.hypodd["velocity_model"]["vp_vs_ratio"])
@@ -330,13 +333,38 @@ def run(ctx):
     with NamedTemporaryFile(dir=output.parent, suffix=".cc", delete=False) as handle:
         temporary = Path(handle.name)
     try:
-        diagnostic = write_measurements(temporary, pairs, keys, data, travel, config, vp_vs, device)
+        if device is None:
+            diagnostic = write_measurements(temporary, pairs, keys, data, travel, config, vp_vs)
+        else:
+            diagnostic = write_with_gpu_retry(temporary, pairs, keys, data, travel, config, vp_vs, device)
         if not diagnostic["written_pairs"]:
             raise ValueError("No pairs passed CC quality control")
         output.hardlink_to(temporary)
     finally:
         temporary.unlink(missing_ok=True)
     print(f"CC info: {dict(diagnostic)}", flush=True)
+
+
+def write_with_gpu_retry(output, pairs, keys, data, travel, config, vp_vs, device):
+    settings = dict(config)
+    for attempt in range(2):
+        try:
+            return write_measurements(output, pairs, keys, data, travel, settings, vp_vs, device)
+        except RuntimeError as exc:
+            exhausted = isinstance(exc, torch.OutOfMemoryError) or (
+                device.type == "mps" and "mps backend out of memory" in str(exc).lower()
+            )
+            if not exhausted or attempt == 1 and config["use_gpu"] is True:
+                raise
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        else:
+            torch.mps.empty_cache()
+        if attempt == 0:
+            settings["gpu_batch_size"] = max(1, gpu_batch_size(settings, device) // 2)
+            print(f"GPU memory exhausted. Retrying with batch size {settings['gpu_batch_size']}.", flush=True)
+    print("GPU memory exhausted after retry. Recomputing cross-correlation on CPU.", flush=True)
+    return write_measurements(output, pairs, keys, data, travel, config, vp_vs)
 
 def main():
     from .context import build_context

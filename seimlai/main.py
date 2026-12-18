@@ -157,6 +157,8 @@ COMMANDS:
   plot-catalog        Run optional catalog plotting.
   threshold-analysis  Run optional threshold analysis.
   clean-archive       Remove the download archive for the configured case study.
+  replay              Replay a local waveform archive. See replay --help.
+  realtime            Monitor an FDSN source. See realtime --help.
 
 STEP IDs:
   01  download                 Download data
@@ -327,6 +329,10 @@ def _ensure_catalog_env():
 
 def _main():
     _ensure_catalog_env()
+    if sys.argv[1:2] in (["replay"], ["realtime"]):
+        from seimlai.streaming.__main__ import main as replay_main
+
+        raise SystemExit(replay_main(sys.argv[2:], mode=sys.argv[1]))
     args = parse_args()
 
     try:

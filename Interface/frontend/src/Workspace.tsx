@@ -25,6 +25,7 @@ const titles: Record<string, string> = {
   stations: "Stations & providers",
   model: "Deep learning model",
   phase_picking: "Phase picking",
+  streaming: "Replay and realtime timing",
   gamma: "GaMMA association",
   hypoellipse: "HypoEllipse",
   hypoellipse_check: "HypoEllipse runtime",
@@ -125,7 +126,7 @@ const configDescriptions: Partial<Record<string, string>> = {
   "hypodd.velocity_model.top_km": "Depth of the top of each velocity layer, in km.",
   "hypodd.velocity_model.vp_km_s": "P-wave velocity for each layer, in km/s, in the same order as the layer depths.",
   "hypodd.velocity_model.vp_vs_ratio": "P-to-S wave velocity ratio. Enter one value for all layers or a list with one value per layer.",
-  "cc_dd.use_gpu": "Use GPU acceleration for waveform cross-correlation.",
+  "cc_dd.use_gpu": "Choose automatic GPU selection, require a GPU, or use the CPU.",
   "cc_dd.gpu_batch_size": "Number of waveform comparisons per GPU batch. Use auto to choose the size automatically.",
   "cc_dd.max_dist_km_cc": "Maximum separation between events selected for cross-correlation, in km.",
   "cc_dd.max_neighbors": "Maximum number of neighboring events considered for cross-correlation.",
@@ -229,7 +230,8 @@ function Field({
 }) {
   const inputId = useId();
   const helpId = `${inputId}-help`;
-  const boolean = typeof value === "boolean";
+  const gpuMode = name === "cc_dd.use_gpu";
+  const boolean = typeof value === "boolean" && !gpuMode;
   const complex = Array.isArray(value);
   const nullable = [
     "case_study.personal_folder",
@@ -349,7 +351,21 @@ function Field({
           </div>
         )}
       </div>
-      {boolean ? (
+      {gpuMode ? (
+        <select
+          id={inputId}
+          aria-describedby={description ? helpId : undefined}
+          value={String(value)}
+          onChange={(event) => {
+            const selected = event.target.value;
+            onChange(selected === "auto" ? selected : selected === "true");
+          }}
+        >
+          <option value="auto">Automatic</option>
+          <option value="true">Require GPU</option>
+          <option value="false">CPU</option>
+        </select>
+      ) : boolean ? (
         <input
           id={inputId}
           aria-describedby={description ? helpId : undefined}

@@ -604,7 +604,15 @@ def _prepare_run_dirs(ctx):
     return ph2dt_input_dir, ph2dt_output_dir, hypodd_input_dir
 
 
-def _run(ctx):
+def finished_without_cluster(reloc_path):
+    log_path = reloc_path.with_name("hypoDD.stdout")
+    if not reloc_path.is_file() or reloc_path.stat().st_size != 0 or not log_path.is_file():
+        return False
+    log = log_path.read_text(encoding="utf-8", errors="replace")
+    return "Cluster has less than 2 events." in log and "Program hypoDD finished." in log
+
+
+def _run(ctx, *, plot=True, check_docker=True, allow_empty_relocation=False):
     cfg = ctx.raw.hypodd
     mode = _validate_dimension_config(cfg)
     _model_rows(cfg["velocity_model"])
@@ -625,7 +633,8 @@ def _run(ctx):
         f"../input/{phase_path.name}",
     )
     _write_hypodd_input(hypodd_input_dir / HYPODD_INPUT_NAME, cfg)
-    _ensure_docker_ready(cfg["docker_start_timeout_seconds"])
+    if check_docker:
+        _ensure_docker_ready(cfg["docker_start_timeout_seconds"])
 
     ph2dt_auto, ph2dt_minimums = _ph2dt_dimensions(
         phase_path,
@@ -684,10 +693,14 @@ def _run(ctx):
             HYPODD_INPUT_NAME,
         )
     reloc_path = Path(ctx.paths.hypodd_reloc_path)
+    if allow_empty_relocation and finished_without_cluster(reloc_path):
+        print("HypoDD finished without a cluster large enough to publish.")
+        return
     _require_file(reloc_path, "HypoDD relocation output")
     _add_reloc_header(reloc_path)
     print(f"HypoDD relocation written to: {reloc_path}")
-    _plot_relocated_catalog(ctx, reloc_path)
+    if plot:
+        _plot_relocated_catalog(ctx, reloc_path)
 
 
 def run(ctx):

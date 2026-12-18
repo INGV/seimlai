@@ -44,6 +44,8 @@ const defaults = [
   "#06b6d4",
   "#8b5cf6",
 ];
+type StreamingSession = { mode: "replay" | "realtime"; name: string };
+const sessionSource = ({ mode, name }: StreamingSession) => `${mode}/${encodeURIComponent(name)}`;
 const depthLabels = ["< 5", "5–10", "10–15", "15–25", "25–40", "≥ 40"];
 const depthBand = (depth: number) => {
   const index = [5, 10, 15, 25, 40].findIndex((limit) => depth < limit);
@@ -114,6 +116,7 @@ export default function SeismicMap({
   const [underground, setUnderground] = useState(false);
   const [source, setSource] = useState("gamma"),
     [basemap, setBasemap] = useState<keyof typeof basemaps>("osm");
+  const [sessions, setSessions] = useState<StreamingSession[]>([]);
   const [opacity, setOpacity] = useState(1);
   const [terrainEnabled, setTerrainEnabled] = useState(false);
   const [terrainLoading, setTerrainLoading] = useState(false);
@@ -450,24 +453,63 @@ export default function SeismicMap({
   useEffect(() => {
     if (preview) return;
     let active = true;
+    async function listSessions() {
+      try {
+        const available = await api<StreamingSession[]>("/streaming");
+        if (active) {
+          setSessions(available);
+          setSource((value) =>
+            !value.includes("/") || available.some((session) => sessionSource(session) === value) ? value : "gamma",
+          );
+        }
+      } catch {
+        // Keep the last known list while the workspace reconnects.
+      }
+    }
+    void listSessions();
+    const timer = setInterval(listSessions, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [preview]);
+
+  useEffect(() => {
+    if (preview) return;
+    let active = true;
+    let nextPoll: ReturnType<typeof setTimeout> | undefined;
+    let previous = "";
+    const streaming = source.includes("/");
     setLoading(true);
     setSelected(null);
     setCatalog({ events: [], stations: [] });
-    api<Catalog>(`/catalogs/${source}`)
-      .then((data) => {
+    async function load() {
+      try {
+        const data = await api<Catalog>(streaming ? `/streaming/${source}` : `/catalogs/${source}`);
         if (active) {
-          setCatalog(data);
+          const signature = JSON.stringify(data);
+          if (signature !== previous) {
+            previous = signature;
+            setCatalog(data);
+            setSelected((value) =>
+              value && "depth_km" in value ? data.events.find((event) => event.id === value.id) ?? null : value,
+            );
+          }
           setError("");
         }
-      })
-      .catch((e) => {
-        if (active) setError(String(e.message));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } catch (e) {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (active) {
+          setLoading(false);
+          if (streaming) nextPoll = setTimeout(load, 2000);
+        }
+      }
+    }
+    void load();
     return () => {
       active = false;
+      clearTimeout(nextPoll);
     };
   }, [source, revision, preview, refresh]);
 
@@ -874,6 +916,11 @@ export default function SeismicMap({
                 <option value="gamma">GaMMA</option>
                 <option value="hypoellipse">HypoEllipse</option>
                 <option value="hypodd">HypoDD</option>
+                {sessions.map((session) => (
+                  <option key={sessionSource(session)} value={sessionSource(session)}>
+                    {session.mode === "realtime" ? "Realtime" : "Replay"} · {session.name}
+                  </option>
+                ))}
               </select>
             </>
           )}
@@ -1278,7 +1325,7 @@ export default function SeismicMap({
                   <span className="eyebrow">
                     {selected.source.toUpperCase()} EVENT
                   </span>
-                  <h3>#{selected.id}</h3>
+                  <h3>#{selected.id}{selected.revision === undefined ? "" : ` · r${selected.revision}`}</h3>
                   <p>{selected.time_str || "Time unavailable"}</p>
                   <dl>
                     <dt>Depth</dt>

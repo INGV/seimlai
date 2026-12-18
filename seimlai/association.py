@@ -42,7 +42,7 @@ def _apply_context(ctx):
     globals().update(ctx.legacy_globals())
 
 
-def association_projection(ctx):
+def association_projection(ctx, *, use_config_bounds=False):
     """Build the projection and consistent search bounds for the association."""
     geography = ctx.raw.geography
     west = float(geography["minlongitude"])
@@ -57,6 +57,10 @@ def association_projection(ctx):
     zone = min(60, floor((longitude + 180) / 6) + 1)
     epsg = (32600 if latitude >= 0 else 32700) + zone
     projection = Transformer.from_crs(4326, epsg, always_xy=True)
+    if use_config_bounds:
+        config = dict(ctx.derived.gamma_config)
+        print(f"GaMMA projection: EPSG:{epsg} | x (km): {config['x(km)']} | y (km): {config['y(km)']}")
+        return projection, config
     xmin, ymin, xmax, ymax = projection.transform_bounds(west, south, east, north, errcheck=True)
     xlim = (floor(xmin / 1000), ceil(xmax / 1000))
     ylim = (floor(ymin / 1000), ceil(ymax / 1000))
@@ -73,6 +77,13 @@ def association_projection(ctx):
         config["eikonal"] = {**config["eikonal"], "xlim": xlim, "ylim": ylim}
     print(f"GaMMA projection: EPSG:{epsg} | x (km): {xlim} | y (km): {ylim}")
     return projection, config
+
+
+def associate_picks(picks, stations, config):
+    """Run GaMMA on one set of observations without catalog or plot I/O."""
+    if picks.empty:
+        return [], []
+    return association(picks, stations, config, method=config["method"])
 
 
 def run(ctx):
@@ -181,7 +192,7 @@ def run(ctx):
         )
     ))
     
-    catalogs, assignments = association(pick_df, station_df, config, method=config["method"])
+    catalogs, assignments = associate_picks(pick_df, station_df, config)
     catalog = pd.DataFrame(catalogs)
     if catalog.empty:
         print("ERROR: GaMMA association returned 0 events!")

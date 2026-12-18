@@ -294,14 +294,15 @@ def _ensure_docker_ready():
     print("Start Docker Desktop and rerun this step.")
     sys.exit(1)
 
-def run(ctx):
+def run(ctx, *, check_docker=True, timeout=None):
     _apply_context(ctx)
     run_dir = _prepare_run_dir(ctx)
     location_1d_out_path = Path(ctx.paths.location_1d_out_path)
     location_1d_out_path.parent.mkdir(parents=True, exist_ok=True)
     stdout_path = location_1d_out_path.parent / "hypoellipse.stdout"
     stderr_path = location_1d_out_path.parent / "hypoellipse.stderr"
-    _ensure_docker_ready()
+    if check_docker:
+        _ensure_docker_ready()
 
     command = [
         "docker",
@@ -322,6 +323,7 @@ def run(ctx):
             stderr=subprocess.PIPE,
             text=True,
             check=False,
+            timeout=timeout,
         )
 
     stderr_path.write_text(result.stderr or "", encoding="utf-8")

@@ -18,37 +18,45 @@ This repository can be used in three ways:
 2. Run the seismic processing workflow from the command line.
 3. Import `seimlai/` from Python code when developing new tools, notebooks, or tests.
 
-## Command-line quickstart
+<a id="command-line-quickstart"></a>
 
-From the repository root, create or update the `catalog` Conda environment,
-activate it, and run the workflow.
+## Installation & quickstart
+
+Install Conda, then open a terminal in the folder containing `main.py`.
+Create or update the environment and activate it.
 
 ```bash
-conda env update -n catalog -f environment.yml
+conda env update -f environment.yml
 conda activate catalog
-python main.py --help
-python main.py --config user_configuration/config.yaml
 ```
-After installing the package, the same CLI is available as:
+
+### Try live monitoring
 
 ```bash
-seismic-workflow --config user_configuration/config.yaml
+python main.py realtime --gamma-only
 ```
 
-The user-editable settings are in [user_configuration/config.yaml](./user_configuration/config.yaml).
+This command fetches recent waveforms from INGV for the area in `user_configuration/config.yaml`
+and produces preliminary GaMMA locations. The bundled configuration selects Norcia.
+The first run may download the PhaseNet model. Allow a few minutes for data to
+arrive, and press **Ctrl+C** to stop monitoring.
+
+Look in `case_studies/<case>/output/realtime/<session>/`. In `acquisition.json`,
+check that the channels' `last_sample` timestamps advance. `catalog.csv` fills in
+when GaMMA finds qualifying events. You can also view the session on the [web map](#web-interface-quickstart).
 
 ## Main CLI Commands
 
-`main.py` is the main entrypoint. It decides which workflow stages to run.
+Run these commands from the repository root with `catalog` active. Start Docker
+before running stages that use HypoEllipse or HypoDD.
 
 | Command | What it does |
 | --- | --- |
 | `python main.py` | Run the full workflow. |
-| `python -m seimlai.main` | Run the full workflow through the package module. |
-| `seismic-workflow` | Run the installed PyPI-style entrypoint. |
-| `python main.py --config user_configuration/config.yaml` | Run the full workflow with an explicit config file. |
+| `python main.py realtime --gamma-only` | Monitor INGV waveforms and publish preliminary locations. |
+| `python main.py replay --help` | See the options for [replaying a local archive](#replay-a-local-archive). |
 | `python main.py continue` | Continue from absolute location, stages `04` to `05`. |
-| `python main.py 02` | Run one stage by ID. |
+| `python main.py 02` | Run the phase-picking stage. |
 | `python main.py absolute-location` | Prepare, run, and filter the HypoEllipse location. |
 | `python main.py relative-relocation` | Prepare and run the HypoDD relocation. |
 | `python main.py --from 02` | Run from stage `02` through the end. |
@@ -56,24 +64,19 @@ The user-editable settings are in [user_configuration/config.yaml](./user_config
 | `python main.py gamma-analysis` | Run optional GaMMA picking/association analysis. |
 | `python main.py plot-catalog` | Run optional catalog plotting. |
 | `python main.py threshold-analysis` | Run optional threshold comparison plots. |
+| `python main.py --help` | List the available commands and options. |
+
+Use `--config PATH` to select a case's YAML. The CLI is also available as
+`python -m seimlai.main` or, after installing the Python package, as `seismic-workflow`.
+
+<a id="independent-web-interface-react--fastapi"></a>
 
 ## Web interface quickstart
 
-Use a Bash terminal with Conda and Node.js 22.17 or newer, including npm.
-Open both terminals in the repository root, the folder containing
-`open-seimlai` and `environment.yml`.
+Complete the [Conda setup](#installation--quickstart) once. Then open two terminals
+in the repository root. The environment includes Node.js, npm, and the backend dependencies.
 
-### 1. Set up the backend once
-
-```bash
-conda env update -n catalog -f environment.yml
-conda run -n catalog python -m pip install 'fastapi>=0.115,<1' 'uvicorn[standard]>=0.30,<1'
-```
-
-Case studies use `case_studies/<name>` by default. To use an existing folder
-elsewhere, set `case_study.personal_folder` in `user_configuration/config.yaml`.
-
-### 2. Start the backend in terminal 1
+### Terminal 1 · Backend
 
 ```bash
 ./open-seimlai backend
@@ -81,23 +84,20 @@ elsewhere, set `case_study.personal_folder` in `user_configuration/config.yaml`.
 
 Wait for the backend to report that it is listening on port 8000.
 
-### 3. Start the frontend in terminal 2
+### Terminal 2 · Frontend
 
 ```bash
-./open-seimlai frontend
+conda run -n catalog --no-capture-output ./open-seimlai frontend
 ```
 
-On first launch, the frontend installs its dependencies and opens
-[the homepage](http://127.0.0.1:5173/) in your browser. Open that link
-manually if needed, then select **Open workspace**.
+On first launch, the frontend installs its dependencies and opens your browser.
+Select **Open workspace**. For live or replay results, load the matching case
+under **Case studies**, then open **Live map** and pick the session in the catalog menu.
+Open the homepage directly if needed. [Local workspace](http://127.0.0.1:5173/)
 
 Keep both terminals open while you use the interface. Press **Ctrl+C** in
 each terminal to stop it. If port 8000 or 5173 is busy, stop the service
 using that port and rerun the corresponding launcher command.
-
-Opening the workspace does not start the pipeline. Before running the full
-workflow, review the case-study settings and make sure GaMMA is installed
-for association and Docker is running for the HypoEllipse and HypoDD stages.
 
 ### Web interface file layout
 
@@ -163,23 +163,96 @@ they never download waveforms or execute the scientific pipeline.
 | `04` | `absolute-location` | Prepare input, run HypoEllipse, and filter its locations. |
 | `05` | `relative-relocation` | Prepare input, generate cross-correlation differential times, and run HypoDD. |
 
-## Single Stage Commands
+## Replay a local archive
 
-The easiest way to run one stage is through `main.py`:
+Replay uses waveforms and station metadata from a local archive. The example uses
+the bundled Norcia configuration. If you need the archive for the UTC interval
+below, run `python main.py download` first. To use an existing archive at a
+different location, pass `--archive PATH`.
 
 ```bash
-python main.py 02
+python main.py replay \
+  --start 2016-10-29T06:00:00Z --end 2016-10-29T07:00:00Z \
+  --gamma-only --speed 0
 ```
-The same stages can also be run by command name, for example `python main.py relative-relocation`.
 
-Stage commands and optional commands are available through `main.py`:
+Find the session under `case_studies/<case>/output/replay/`. To include HypoEllipse,
+start Docker, make the configured HypoEllipse image available, and remove `--gamma-only`.
+
+`--speed 0` processes the archive without pacing. By default, replay runs at 1×
+with five minutes of warmup and a modeled one-second delivery cadence.
+`--profile disrupted` delays a deterministic
+subset of stations by 20 or 45 seconds and cuts another subset for 90 seconds
+starting 15 minutes into the evaluation. Use `--cpu` for a CPU-only picking check.
+
+The optional YAML section below sets processing intervals for replay and realtime.
+
+```yaml
+streaming:
+  picking_step_seconds: 10
+  association_interval_seconds: 30
+  association_lookback_seconds: 180
+  late_data_seconds: 60
+```
+
+The replay writes `manifest.yaml`, `state.sqlite`, and `catalog.csv` in
+the session directory. To resume an interrupted session, repeat its original
+arguments with `--resume --session PATH`, using the existing session directory.
+SQLite retains the pick arrivals, event revisions, and each HypoEllipse job
+status. Each localizer job also keeps
+its input, output, and logs in the session's `hypoellipse/` directory.
+The catalog promotes current HypoEllipse solutions that meet the study's
+`dd.max_gap` and `dd.max_rms` limits. Rejected solutions remain in the job history.
+The waveform archive is read-only during replay.
+
+## Realtime FDSN monitoring and HypoDD
+
+For live monitoring with HypoEllipse, start Docker and make the configured
+HypoEllipse image available, then run the following command.
 
 ```bash
-python main.py plot-catalog
-python main.py threshold-analysis
+python main.py realtime
+```
+
+The realtime command discovers active three-component streams through
+INGV FDSN and polls for waveform data. It shares the picker and location
+stages with replay and creates a separate session under `output/realtime/`.
+Set `--fdsn` for another FDSN provider or `--inventory` to use a verified
+StationXML file. The default `--acquisition-lag-seconds 120` is a starting point
+for INGV polling. Adjust it using per-channel sample ages in
+`acquisition.json`. The timing set by `streaming.late_data_seconds` controls
+how long individual windows can recover missing data after that holdback.
+
+The session preserves received MiniSEED in `waveforms/` and can recover its
+recent samples and SQLite checkpoint with `--resume --session PATH`. Use
+`--end UTC` for a bounded run. Historical waveform availability varies by
+station, network, and provider. Use the acquisition status to confirm recent
+coverage before interpreting the event catalog.
+
+The map lists replay and realtime sessions from the active case's output.
+Select a session to see updated locations and their revision numbers.
+
+To include HypoDD, set `hypodd.relocation.idat` to `2` in the YAML used for the
+session, then add `--hypodd` to `realtime` or `replay`.
+
+```bash
+python main.py realtime --hypodd
+```
+
+HypoDD relocates groups of stable HypoEllipse locations in a background process.
+It uses catalog differential times and requires nearby events with enough shared
+station and phase readings. Job inputs and output remain under the session's
+`hypodd/` directory. Only results for
+the current revisions of every input event can update the session catalog.
+To run HypoDD on an existing session, use its directory after stopping the session.
+The session's saved configuration must use `hypodd.relocation.idat: 2`.
+
+```bash
+python -m seimlai.streaming.relocation path/to/session
 ```
 
 ## HypoDD Docker Image
+
 
 The HypoDD stage compiles `ph2dt` and `hypoDD` automatically from the official
 `V2.1b` source. The value under `hypodd.docker_image` is used as the prefix for
@@ -304,14 +377,29 @@ This is useful for notebooks, tests, new scripts, or a future interface around t
 
 ## Understanding `user_configuration/config.yaml`
 
-`user_configuration/config.yaml` contains explicit user settings only. It should not calculate paths, create folders, connect to services, or load models. Those runtime values are built by `seimlai.context`.
+Choose the processing mode with `main.py`. The YAML specifies the case study,
+geographic area, stations, and processing settings.
+
+| File | When to use it |
+| --- | --- |
+| `user_configuration/config.yaml` | Default file for terminal commands. The web interface updates it when you save or load a case in the default workspace. |
+| `case_studies/<case>/user_configuration/config.yaml` | Saved settings for one case. Pass this path with `--config` to run that case from the terminal. |
+| `case_studies/<case>/.seimlai-config.yaml` | Copy used by the web interface when the case's `user_configuration/config.yaml` is missing. |
+| `output/<realtime or replay>/<session>/settings/config.yaml` | Effective configuration saved under the case for each realtime or replay session. |
+
+For example, start live monitoring with the settings of a saved case called `my-case`.
+
+```bash
+python main.py realtime --config case_studies/my-case/user_configuration/config.yaml --gamma-only
+```
 
 | Section | Controls |
 | --- | --- |
-| `case_study` | Case name, optional external output folder, and whether to run downloads. |
+| `case_study` | Case name, optional external input archive via `personal_folder`, and whether to run batch downloads. Results are saved under `case_studies/<case>/output/` by default. |
 | `geography` | Latitude/longitude bounds for download and association. |
-| `dates` | Start/end date and year. |
-| `stations` | Network, channel, station filters, and FDSN providers. |
+| `dates` | Date range for the batch workflow. Replay and realtime take `--start` and `--end` from the command line. |
+| `stations` | Network, channel, and station filters. For realtime, select a provider with `--fdsn`. |
+| `streaming` | Optional processing intervals and late-data handling for replay and realtime. |
 | `model` | Neural-network choice, pretrained/custom model options, batch size, and pick thresholds. |
 | `phase_picking` | Runtime controls for `phase_picking.py`, such as worker counts. |
 | `gamma` | GaMMA association bounds, velocity settings, DBSCAN, eikonal, and filtering parameters. |
@@ -323,17 +411,6 @@ This is useful for notebooks, tests, new scripts, or a future interface around t
 | `hypodd` | Docker image prefix, automatic/manual array dimensions, `ph2dt` parameters, relocation controls, and the 1D velocity model. |
 | `cc_dd` | Cross-correlation settings for `cc_dd.py`, including workers, channels, and CC thresholds. |
 | `threshold_analysis` | Threshold map and plotting DPI for `threshold_analysis.py`. |
-
-## Mental Model
-
-- `python main.py` runs the full workflow controller.
-- `python main.py 03` runs one stage by ID.
-- `python -m seimlai.main` runs the same controller through the package.
-- `python main.py absolute-location` and `python main.py relative-relocation` run the two location stages by command name.
-- `python main.py plot-catalog` runs an optional command through the main controller.
-- `import seimlai.phase_picking` reuses the implementation from Python code.
-
-Most users only need `main.py` and `user_configuration/config.yaml`.
 
 ## Software and references
 

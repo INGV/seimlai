@@ -339,7 +339,13 @@ def dec_to_degmin(dec_deg, is_lat=True):
 def convert_station_file_for_hypoellipse():
     df = pd.read_csv(stations_csv_path, dtype={"station": str})
     os.makedirs(h71_filtered_dir, exist_ok=True)
+    output_path = os.path.join(h71_filtered_dir, "all.he")
+    write_station_file(df, output_path)
+    os.makedirs(dd_dir, exist_ok=True)
+    print(f"Station file saved in: {output_path}")
 
+
+def write_station_file(df, output_path):
     lines = []
     seen = set()
     for _, row in df.iterrows():
@@ -365,14 +371,9 @@ def convert_station_file_for_hypoellipse():
             settings = settings.ljust(79) + code[4]
         lines.extend((location, settings))
 
-    output_path = os.path.join(h71_filtered_dir, "all.he")
     with open(output_path, "w") as f:
         for line in lines:
             f.write(line + "\n")
-
-    os.makedirs(dd_dir, exist_ok=True)
-    print(f"Station file saved in: {output_path}")
-
 
 def run(ctx):
     ensure_initial_directories(ctx)

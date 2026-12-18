@@ -20,6 +20,7 @@ export type LiveState = {
 };
 export type Earthquake = {
   id: string | number;
+  revision?: number;
   latitude: number;
   longitude: number;
   depth_km: number | null;

@@ -173,7 +173,7 @@ hypodd:
 
 # 09_cc_dd.py  #use cross-correlation to compute differential travel times
 cc_dd:
-  use_gpu: true
+  use_gpu: auto
   gpu_batch_size: auto
 
   max_dist_km_cc: 3.0

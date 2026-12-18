@@ -20,6 +20,13 @@ from seimlai.context import case_study_root, validate_config
 def _update_yaml_values(source: str, data: dict[str, Any]) -> str:
     """Replace YAML values at their parsed locations, preserving surrounding comments."""
     root = yaml.compose(source, Loader=yaml.SafeLoader)
+    if isinstance(root, yaml.MappingNode):
+        source_keys = {key.value for key, _ in root.value}
+        if data.keys() - source_keys == {"streaming"} and source_keys <= data.keys():
+            end = root.end_mark.index
+            addition = yaml.safe_dump({"streaming": data["streaming"]}, sort_keys=False)
+            source = source[:end].rstrip() + "\n\n" + addition + source[end:]
+            root = yaml.compose(source, Loader=yaml.SafeLoader)
     edits = []
 
     def update(node, value):
@@ -223,7 +230,9 @@ class ConfigService:
         else:
             source = yaml.safe_dump(self._raw_data, sort_keys=False, indent=2)
         if template.exists() and not any(line.lstrip().startswith("#") or " #" in line for line in source.splitlines()):
-            source = template.read_text(encoding="utf-8")
+            template_source = template.read_text(encoding="utf-8")
+            if not (yaml.safe_load(template_source).keys() - self._raw_data.keys()):
+                source = template_source
         rendered = _update_yaml_values(source, self._raw_data)
 
         seed = self._template_dir if new_case or _source is not None else self.config_path.parent
@@ -430,7 +439,7 @@ class ConfigService:
                 },
             },
             "cc_dd": {
-                "use_gpu": True,
+                "use_gpu": "auto",
                 "gpu_batch_size": "auto",
                 "max_dist_km_cc": 3.0,
                 "min_common_picks_per_pair": 8,

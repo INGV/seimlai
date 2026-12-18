@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import csv
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 import hashlib
@@ -163,7 +164,9 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
                                 raise ValueError(f"{name} cannot be null.")
                             if isinstance(value, (dict, list)) != isinstance(current[key], (dict, list)):
                                 raise ValueError(f"{name} has an invalid value type.")
-                            if isinstance(current[key], bool) and not isinstance(value, bool):
+                            if name == "cc_dd.use_gpu" and type(value) is not bool and value != "auto":
+                                raise ValueError(f"{name} must be true, false, or 'auto'.")
+                            if name != "cc_dd.use_gpu" and isinstance(current[key], bool) and not isinstance(value, bool):
                                 raise ValueError(f"{name} must be true or false.")
                             if isinstance(current[key], (int, float)) and not isinstance(current[key], bool) and value is not None:
                                 if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -245,6 +248,57 @@ def create_app(config_path: str = "user_configuration/config.yaml", frontend_dir
         with watcher._lock:
             events = [asdict(item) for item in watcher.catalogs[source]]
             stations = [asdict(item) for item in watcher.stations]
+        return json_safe({"events": events, "stations": stations})
+
+    def streaming_directory(mode):
+        case = case_study_root(app.state.config.data["case_study"]).resolve()
+        directory = (case / "output" / mode).resolve()
+        if not directory.is_relative_to(case):
+            raise HTTPException(404, "Session output is outside the active case.")
+        return directory
+
+    @app.get("/api/streaming")
+    def streaming_sessions():
+        sessions = []
+        for mode in ("replay", "realtime"):
+            directory = streaming_directory(mode)
+            if directory.is_dir():
+                for path in sorted(directory.iterdir()):
+                    if path.is_dir() and not path.is_symlink() and (path / "manifest.yaml").is_file():
+                        sessions.append({"mode": mode, "name": path.name})
+        return sessions
+
+    @app.get("/api/streaming/{mode}/{session}")
+    def streaming_catalog(mode: Literal["replay", "realtime"], session: str):
+        root = streaming_directory(mode)
+        directory = (root / session).resolve()
+        if directory.parent != root or (root / session).is_symlink() or not (directory / "manifest.yaml").is_file():
+            raise HTTPException(404, "Session not found in the active case.")
+        catalog_path = directory / "catalog.csv"
+        events = []
+        if catalog_path.is_file() and not catalog_path.is_symlink():
+            with catalog_path.open(newline="", encoding="utf-8") as file:
+                for row in csv.DictReader(file):
+                    events.append({
+                        "id": row["event_id"], "revision": int(row["revision"]),
+                        "latitude": float(row["latitude"]), "longitude": float(row["longitude"]),
+                        "depth_km": float(row["depth_km"]),
+                        "magnitude": float(row["magnitude"]) if row["magnitude"] else None,
+                        "time_str": row["origin_utc"], "source": row["method"],
+                    })
+        inventory_path = directory / "stations.xml"
+        if mode == "realtime" and inventory_path.is_file() and not inventory_path.is_symlink():
+            from obspy import read_inventory
+
+            stations = [
+                {"network": network.code, "station": station.code, "latitude": station.latitude,
+                 "longitude": station.longitude, "elevation": station.elevation}
+                for network in read_inventory(str(inventory_path)) for station in network
+            ]
+        else:
+            watcher = app.state.watcher
+            with watcher._lock:
+                stations = [asdict(item) for item in watcher.stations]
         return json_safe({"events": events, "stations": stations})
 
     @app.post("/api/catalogs/refresh")

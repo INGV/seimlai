@@ -145,6 +145,24 @@ class WebAPITest(unittest.TestCase):
         self.assertEqual(watcher.active_source, "gamma")
         self.assertEqual(self.client.get("/api/catalogs/gamma").json()["events"], [])
 
+    def test_streaming_catalog_displays_latest_revision_for_active_case(self):
+        case = self.config()["data"]["case_study"]["name"]
+        replay = self.root / "case_studies" / case / "output" / "replay"
+        session = replay / "norcia"
+        session.mkdir(parents=True)
+        (session / "manifest.yaml").write_text("mode: replay\n")
+        (session / "catalog.csv").write_text(
+            "event_id,revision,method,origin_utc,published_utc,latitude,longitude,depth_km,magnitude,picks\n"
+            "1,4,HypoDD,2016-10-29T06:00:00Z,2016-10-29T06:02:00Z,42.80,13.11,7.2,,12\n"
+        )
+        (replay / "outside").symlink_to(self.root, target_is_directory=True)
+        self.assertEqual(self.client.get("/api/streaming").json(), [{"mode": "replay", "name": "norcia"}])
+        catalog = self.client.get("/api/streaming/replay/norcia")
+        self.assertEqual(catalog.status_code, 200, catalog.text)
+        self.assertEqual(catalog.json()["events"][0]["revision"], 4)
+        self.assertEqual(catalog.json()["events"][0]["source"], "HypoDD")
+        self.assertEqual(self.client.get("/api/streaming/replay/outside").status_code, 404)
+
     def test_model_file_versioning_and_backup(self):
         saved = self.client.put("/api/config", json=self.config())
         self.assertEqual(saved.status_code, 200, saved.text)
